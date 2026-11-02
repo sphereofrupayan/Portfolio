@@ -2028,14 +2028,22 @@ cubeVisibilityObserver.observe(section);
     const wrap = document.getElementById('laptopStageWrap');
     const stage = document.getElementById('laptopStage');
     const showcase = document.getElementById('laptop-showcase');
+    const rotateControl = document.getElementById('laptopRotateControl');
     if (!rig || !wrap || !stage) return;
-    let yaw = -6, pitch = 13;
-    let dragging = false, lastX = 0, lastY = 0, velYaw = 0;
+    let yaw = 180, pitch = 13;
+    let dragging = false, rotating = false, lastX = 0, lastY = 0, velYaw = 0;
 
     function applyRig() { rig.style.transform = `rotateX(${pitch}deg) rotateY(${yaw}deg)`; }
     applyRig();
 
-    function down(x, y) { dragging = true; lastX = x; lastY = y; velYaw = 0; stage.classList.add('dragging'); }
+    function down(x, y) {
+        if (rotating) return;
+        dragging = true;
+        lastX = x;
+        lastY = y;
+        velYaw = 0;
+        stage.classList.add('dragging');
+    }
     function move(x, y) {
         if (!dragging) return;
         const dx = x - lastX, dy = y - lastY;
@@ -2046,6 +2054,44 @@ cubeVisibilityObserver.observe(section);
         applyRig();
     }
     function up() { dragging = false; stage.classList.remove('dragging'); }
+
+    if (rotateControl) {
+        rotateControl.addEventListener('click', () => {
+            if (rotating) return;
+            rotating = true;
+            dragging = false;
+            velYaw = 0;
+            stage.classList.remove('dragging');
+            rotateControl.disabled = true;
+
+            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            rig.style.transition = reduceMotion ? 'none' : 'transform 2.8s cubic-bezier(.33, 1, .68, 1)';
+            yaw += 360;
+            applyRig();
+
+            let rotationTimeout;
+            function finishRotation() {
+                if (!rotating) return;
+                rotating = false;
+                clearTimeout(rotationTimeout);
+                rig.removeEventListener('transitionend', onTransitionEnd);
+                yaw = ((yaw % 360) + 360) % 360;
+                rig.style.transition = '';
+                applyRig();
+                rotateControl.disabled = false;
+            }
+            function onTransitionEnd(event) {
+                if (event.target === rig && event.propertyName === 'transform') finishRotation();
+            }
+
+            if (reduceMotion) {
+                finishRotation();
+            } else {
+                rig.addEventListener('transitionend', onTransitionEnd);
+                rotationTimeout = window.setTimeout(finishRotation, 3200);
+            }
+        });
+    }
 
     stage.addEventListener('mousedown', e => down(e.clientX, e.clientY));
     window.addEventListener('mousemove', e => move(e.clientX, e.clientY));
@@ -2064,12 +2110,52 @@ function resizeStage() {
     const padding = window.innerWidth <= 600 ? 16 : 40;
     const available = showcase.clientWidth - padding;
     const availableHeight = showcase.clientHeight - 32;
-    const scale = Math.max(0.32, Math.min(1, available / 760, availableHeight / 640));
+    const maxScale = window.innerWidth <= 600 ? 0.4 : 1;
+    const scale = Math.max(0.32, Math.min(maxScale, available / 760, availableHeight / 640));
     wrap.style.setProperty('--laptop-scale', scale);
 }
 window.addEventListener('resize', resizeStage);
 resizeStage();
 window.addEventListener('load', resizeStage);
+
+    const character = document.getElementById('deskCharacter');
+    const pupils = character ? character.querySelectorAll('.character-pupil') : [];
+    if (character && pupils.length) {
+        let eyeFrame = 0;
+        let pointerX = 0;
+        let pointerY = 0;
+
+        function updateCharacterEyes() {
+            eyeFrame = 0;
+            const bounds = character.getBoundingClientRect();
+            const deltaX = pointerX - (bounds.left + bounds.width / 2);
+            const deltaY = pointerY - (bounds.top + bounds.height * 0.39);
+            const distance = Math.hypot(deltaX, deltaY);
+            const travel = Math.min(3.5, distance);
+            const x = distance ? deltaX / distance * travel : 0;
+            const y = distance ? deltaY / distance * travel : 0;
+
+            pupils.forEach(pupil => {
+                pupil.style.transform = `translate(${x}px, ${y}px)`;
+            });
+        }
+
+        function queueEyeUpdate(event) {
+            pointerX = event.clientX;
+            pointerY = event.clientY;
+            if (!eyeFrame) eyeFrame = requestAnimationFrame(updateCharacterEyes);
+        }
+
+        function resetCharacterEyes() {
+            pupils.forEach(pupil => {
+                pupil.style.transform = '';
+            });
+        }
+
+        window.addEventListener('pointermove', queueEyeUpdate, { passive: true });
+        window.addEventListener('blur', resetCharacterEyes);
+        document.addEventListener('pointerleave', resetCharacterEyes);
+    }
 
     const clockEl = document.getElementById('laptopClock');
     function tick() { if (clockEl) clockEl.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
@@ -2202,7 +2288,7 @@ in the navigation bar.`;
         closeStartMenu();
 
         if (app.type === 'scroll') {
-            const target = document.getElementById('top');
+            const target = document.getElementById('portfolio-cube-section');
             if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
             return;
         }
