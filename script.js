@@ -843,11 +843,60 @@ function escapeHtml(value) {
 }
 
 function formatBotText(text) {
-    const escaped = escapeHtml(text);
-    const withCode = escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
-    const withBold = withCode.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    const withItalic = withBold.replace(/\*(.+?)\*/g, '<em>$1</em>');
-    return makeLinksClickable(withItalic);
+    // Keep the response readable even if a model returns Markdown intended for
+    // a document rather than a compact chat message.
+    const cleaned = String(text)
+        .replace(/\r\n?/g, "\n")
+        .replace(/[-\u2014_]{3,}(?:\s*\|\s*[-\u2014_]{3,})+/g, "")
+        .replace(/(?:^|\n)[-\u2014_]{4,}(?=\n|$)/g, "")
+        .replace(/([^\n])\s+(#{1,3}\s+)/g, "$1\n\n$2")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+
+    const formatInline = (value) => {
+        const escaped = escapeHtml(value);
+        const withCode = escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
+        const withBold = withCode.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+        const withItalic = withBold.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
+        return makeLinksClickable(withItalic);
+    };
+
+    const blocks = [];
+    let listItems = [];
+    let listType = "ul";
+    const flushList = () => {
+        if (!listItems.length) return;
+        blocks.push(`<${listType}>${listItems.map(item => `<li>${formatInline(item)}</li>`).join("")}</${listType}>`);
+        listItems = [];
+    };
+
+    cleaned.split("\n").forEach((rawLine) => {
+        const line = rawLine.trim();
+        if (!line) {
+            flushList();
+            return;
+        }
+
+        const heading = line.match(/^#{1,3}\s+(.+)$/);
+        const bullet = line.match(/^[-*\u2022]\s+(.+)$/);
+        const ordered = line.match(/^\d+[.)]\s+(.+)$/);
+
+        if (heading) {
+            flushList();
+            blocks.push(`<h3>${formatInline(heading[1].replace(/\s*\|\s*/g, " / "))}</h3>`);
+        } else if (bullet || ordered) {
+            const nextType = ordered ? "ol" : "ul";
+            if (listItems.length && listType !== nextType) flushList();
+            listType = nextType;
+            listItems.push((bullet || ordered)[1]);
+        } else {
+            flushList();
+            blocks.push(`<p>${formatInline(line)}</p>`);
+        }
+    });
+    flushList();
+
+    return blocks.join("") || "<p>I don't have that information yet.</p>";
 }
 
 function makeLinksClickable(text) {
