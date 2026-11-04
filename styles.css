@@ -5186,7 +5186,8 @@ nav ul li.nav-links a:hover,
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    overflow: hidden;
+    /* The scroll artwork is deliberately allowed to travel outside its frame. */
+    overflow: visible;
     perspective: 2300px;
     isolation: isolate;
 }
@@ -5482,7 +5483,7 @@ nav ul li.nav-links a:hover,
     position: absolute;
     inset: 0;
     z-index: 0;
-    overflow: hidden;
+    overflow: visible;
     pointer-events: none;
 }
 
@@ -5502,6 +5503,7 @@ nav ul li.nav-links a:hover,
     inset: 0;
     opacity: 0.52;
     background-image:
+        radial-gradient(circle 270px at var(--motion-cursor-x, 50%) var(--motion-cursor-y, 50%), rgba(255, 59, 48, 0.17), transparent 63%),
         linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px),
         linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
     background-size: 42px 42px;
@@ -5511,12 +5513,16 @@ nav ul li.nav-links a:hover,
 .project-motion-word {
     position: absolute;
     color: transparent;
+    background: radial-gradient(circle 260px at var(--motion-cursor-x, 50%) var(--motion-cursor-y, 50%), #d9ffff 0%, #70e0ed 18%, #ff8f86 42%, #ff3b30 62%, #8e243c 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
     font-family: 'Orbitron', sans-serif;
     font-size: clamp(4.6rem, 14vw, 12.5rem);
     font-weight: 800;
     letter-spacing: -0.09em;
     line-height: 0.75;
-    -webkit-text-stroke: 1px rgba(255, 255, 255, 0.115);
+    -webkit-text-stroke: 1px rgba(255, 255, 255, 0.22);
     text-transform: uppercase;
     white-space: nowrap;
     transition: transform 0.13s linear, opacity 0.25s ease;
