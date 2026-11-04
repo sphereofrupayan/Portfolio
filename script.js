@@ -1217,6 +1217,7 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     const prevBtn = document.getElementById('carousel3dPrev');
     const nextBtn = document.getElementById('carousel3dNext');
     const dotsWrap = document.getElementById('carousel3dDots');
+    const projectLinksTrack = document.querySelector('.project-links-track');
     const projectLinks = Array.from(document.querySelectorAll('[data-project-link]'));
     const carouselWrapper = stage.parentElement;
     const total = cards.length;
@@ -1230,35 +1231,76 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     const dots = Array.from(dotsWrap.children);
 
     let activeFloat = 0;
+    let visualFloat = 0;
+    let layoutFrame = null;
     let ticking = false;
+    let dragStartX = null;
+    let dragStartY = 0;
+    let dragStartScrollY = 0;
+    let isHorizontalDrag = false;
+    let suppressClick = false;
+    const angleStep = 360 / total;
 
     function layout(pos) {
+        stage.style.transform = `rotateY(${-pos * angleStep}deg)`;
         cards.forEach((card, i) => {
-            const offset = i - pos;
-            const abs = Math.min(Math.abs(offset), 3.2);
-            const dir = offset === 0 ? 0 : (offset > 0 ? 1 : -1);
-
-            const translateX = offset * 300;
-            const translateZ = -abs * 150;
-            const rotateY = -dir * Math.min(abs * 40, 50);
-            const scale = Math.max(0.5, 1 - abs * 0.18);
-            const opacity = Math.max(0, 1 - abs * 0.38);
-            const blur = Math.min(abs * 1.6, 4.5);
-            const brightness = Math.max(0.4, 1 - abs * 0.22);
-
-            card.style.transform =
-                `translate(-50%, 0) translateX(${translateX}px) translateZ(${translateZ}px) rotateY(${rotateY}deg) scale(${scale})`;
-            card.style.opacity = opacity;
-            card.style.zIndex = Math.round(100 - abs * 10);
-            card.style.filter = `blur(${blur}px) brightness(${brightness})`;
-            card.classList.toggle('is-active', abs < 0.5);
+            const rawOffset = i - pos;
+            const offset = ((rawOffset + total / 2) % total + total) % total - total / 2;
+            const absOffset = Math.abs(offset);
+            card.style.transform = `translateY(-50%) rotateY(${i * angleStep}deg) translateZ(var(--carousel-radius))`;
+            card.style.opacity = Math.max(0.42, 1 - absOffset * 0.18);
+            card.style.zIndex = Math.round(100 - absOffset * 10);
+            card.style.filter = `brightness(${Math.max(0.58, 1 - absOffset * 0.12)})`;
+            card.style.pointerEvents = absOffset < 0.5 ? 'auto' : 'none';
+            card.style.setProperty('--project-parallax', `${-offset * 24}px`);
+            card.classList.toggle('is-active', absOffset < 0.5);
         });
 
-        const nearest = Math.round(pos + total) % total;
+        const nearest = ((Math.round(pos) % total) + total) % total;
+        const linkStep = projectLinksTrack.clientWidth / (total + 1);
         dots.forEach((d, i) => d.classList.toggle('active', i === nearest));
         projectLinks.forEach(link => {
-            link.classList.toggle('active', Number(link.dataset.projectLink) === nearest);
+            const index = Number(link.dataset.projectLink);
+            const rawOffset = index - pos;
+            const offset = ((rawOffset + total / 2) % total + total) % total - total / 2;
+            const absOffset = Math.abs(offset);
+            link.style.transform = mobileCarousel.matches
+                ? `translateY(${offset * 2}px) scale(${1 - absOffset * 0.025})`
+                : `translate(-50%, -50%) translateX(${offset * linkStep}px) translateZ(${-absOffset * 18}px) rotateY(${-offset * 9}deg)`;
+            link.style.opacity = Math.max(0.42, 1 - absOffset * 0.18);
+            link.style.zIndex = Math.round(100 - absOffset * 10);
+            link.style.filter = `brightness(${Math.max(0.58, 1 - absOffset * 0.12)})`;
+            const isActive = index === nearest;
+            link.classList.toggle('active', isActive);
+            // Link cards overlap while the carousel rotates. Only let the
+            // centered project's link receive pointer or keyboard input.
+            link.style.pointerEvents = isActive ? 'auto' : 'none';
+            link.tabIndex = isActive ? 0 : -1;
+            link.setAttribute('aria-hidden', String(!isActive));
         });
+    }
+
+    function animateLayout() {
+        const distance = activeFloat - visualFloat;
+
+        if (Math.abs(distance) < 0.001) {
+            visualFloat = activeFloat;
+            layout(visualFloat);
+            layoutFrame = null;
+            return;
+        }
+
+        // Ease the carousel toward the scroll position instead of snapping
+        // its rotation on every scroll event.
+        visualFloat += distance * 0.14;
+        layout(visualFloat);
+        layoutFrame = requestAnimationFrame(animateLayout);
+    }
+
+    function requestLayout() {
+        if (layoutFrame === null) {
+            layoutFrame = requestAnimationFrame(animateLayout);
+        }
     }
 
     function updateFromScroll() {
@@ -1269,7 +1311,7 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
         progress = Math.max(0, Math.min(1, progress));
 
         activeFloat = progress * (total - 1);
-        layout(activeFloat);
+        requestLayout();
 
         if (mobileCarousel.matches) {
             if (rect.top <= 0 && rect.bottom >= window.innerHeight) {
@@ -1319,9 +1361,57 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
 
     cards.forEach((card, i) => {
         card.addEventListener('click', () => {
+            if (suppressClick) {
+                suppressClick = false;
+                return;
+            }
             const nearest = Math.round(activeFloat);
             if (i !== nearest) scrollToIndex(i);
         });
+    });
+
+    stage.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0 || event.target.closest('a, button')) return;
+        dragStartX = event.clientX;
+        dragStartY = event.clientY;
+        dragStartScrollY = window.scrollY;
+        isHorizontalDrag = false;
+        stage.setPointerCapture(event.pointerId);
+    });
+
+    stage.addEventListener('pointermove', (event) => {
+        if (dragStartX === null) return;
+        const dragDistance = dragStartX - event.clientX;
+        if (!isHorizontalDrag && Math.abs(dragDistance) > 10 && Math.abs(dragDistance) > Math.abs(dragStartY - event.clientY)) {
+            isHorizontalDrag = true;
+            stage.classList.add('is-dragging');
+        }
+        if (!isHorizontalDrag) return;
+        const scrollableDist = scrollSection.offsetHeight - window.innerHeight;
+        const scrollPerProject = scrollableDist / Math.max(1, total - 1);
+        window.scrollTo({
+            top: dragStartScrollY + dragDistance * scrollPerProject / 260,
+            left: window.scrollX,
+            behavior: 'auto'
+        });
+    });
+
+    function finishDrag() {
+        if (dragStartX === null) return;
+        dragStartX = null;
+        stage.classList.remove('is-dragging');
+        if (!isHorizontalDrag) return;
+        suppressClick = true;
+        isHorizontalDrag = false;
+        updateFromScroll();
+        scrollToIndex(Math.max(0, Math.min(total - 1, Math.round(activeFloat))));
+    }
+
+    stage.addEventListener('pointerup', finishDrag);
+    stage.addEventListener('pointercancel', () => {
+        dragStartX = null;
+        isHorizontalDrag = false;
+        stage.classList.remove('is-dragging');
     });
 
     prevBtn.addEventListener('click', () => scrollToIndex(Math.max(0, Math.round(activeFloat) - 1)));
@@ -1838,8 +1928,9 @@ class CardAurora {
         { x: -90, y: 0 },
         { x: 90, y: 0 }
     ];
-    let rotationX = 0;
-    let rotationY = 0;
+    const initialRotation = { x: -16, y: 24 };
+    let rotationX = initialRotation.x;
+    let rotationY = initialRotation.y;
     let pointer = null;
     let moved = false;
     let revealed = false;
@@ -1917,8 +2008,9 @@ let clickedFace = null;
 
         section.classList.remove('cube-visible', 'cube-intro-faded', 'cube-ready');
         revealed = false;
-        rotationX = 0;
-        rotationY = 0;
+        // Restore the same angled Education view shown on a fresh visit.
+        rotationX = initialRotation.x;
+        rotationY = initialRotation.y;
         render();
 
         section.scrollIntoView({ behavior: 'smooth', block: 'start' });
