@@ -1269,6 +1269,7 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     const projectLinksTrack = document.querySelector('.project-links-track');
     const projectLinks = Array.from(document.querySelectorAll('[data-project-link]'));
     const carouselWrapper = stage.parentElement;
+    const projectCounter = document.getElementById('projectCounterCurrent');
     const total = cards.length;
     const mobileCarousel = window.matchMedia('(max-width: 700px)');
 
@@ -1292,6 +1293,18 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
 
     function layout(pos) {
         stage.style.transform = `rotateY(${-pos * angleStep}deg)`;
+        const motionProgress = Math.max(0, Math.min(1, pos / Math.max(1, total - 1)));
+        carouselWrapper.style.setProperty('--motion-progress', motionProgress.toFixed(4));
+        carouselWrapper.style.setProperty('--motion-word-left', `${(0.5 - motionProgress) * 28}vw`);
+        carouselWrapper.style.setProperty('--motion-word-right', `${(motionProgress - 0.5) * 28}vw`);
+        carouselWrapper.style.setProperty('--motion-word-opacity', `${0.55 + motionProgress * 0.45}`);
+        carouselWrapper.style.setProperty('--motion-frame-scale', `${0.8 + motionProgress * 0.38}`);
+        carouselWrapper.style.setProperty('--motion-frame-rotate', `${-12 + motionProgress * 54}deg`);
+        carouselWrapper.style.setProperty('--motion-orbit-one-rotate', `${24 + motionProgress * 155}deg`);
+        carouselWrapper.style.setProperty('--motion-orbit-one-scale', `${0.92 + motionProgress * 0.12}`);
+        carouselWrapper.style.setProperty('--motion-orbit-two-rotate', `${-45 - motionProgress * 115}deg`);
+        carouselWrapper.style.setProperty('--motion-orbit-two-scale', `${1.08 - motionProgress * 0.14}`);
+        carouselWrapper.style.setProperty('--motion-line-position', `${motionProgress * 135}%`);
         cards.forEach((card, i) => {
             const rawOffset = i - pos;
             const offset = ((rawOffset + total / 2) % total + total) % total - total / 2;
@@ -1306,6 +1319,7 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
         });
 
         const nearest = ((Math.round(pos) % total) + total) % total;
+        if (projectCounter) projectCounter.textContent = String(nearest + 1).padStart(2, '0');
         const linkStep = projectLinksTrack.clientWidth / (total + 1);
         dots.forEach((d, i) => d.classList.toggle('active', i === nearest));
         projectLinks.forEach(link => {
