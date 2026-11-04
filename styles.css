@@ -790,6 +790,55 @@ nav ul li.nav-links a:hover,
     }
 }
 
+/* Structured AI replies: compact, scannable, and legible in the chat dock. */
+#chat-box .message-copy {
+    display: block;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#chat-box .message-copy > :first-child {
+    margin-top: 0;
+}
+
+#chat-box .message-copy > :last-child {
+    margin-bottom: 0;
+}
+
+#chat-box .msg.bot .message-copy p {
+    margin: 0 0 0.7rem;
+    color: inherit;
+}
+
+#chat-box .msg.bot .message-copy h3 {
+    margin: 0.15rem 0 0.55rem;
+    color: #fffaf8;
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.015em;
+    line-height: 1.35;
+}
+
+#chat-box .msg.bot .message-copy ul,
+#chat-box .msg.bot .message-copy ol {
+    margin: 0.2rem 0 0.7rem;
+    padding-left: 1.15rem;
+}
+
+#chat-box .msg.bot .message-copy li {
+    margin: 0.3rem 0;
+    padding-left: 0.15rem;
+}
+
+#chat-box .msg.bot .message-copy li::marker {
+    color: #ff8a83;
+}
+
+#chat-box .msg.bot .message-copy strong {
+    color: #ffffff;
+    font-weight: 700;
+}
+
 .leetcode-card:hover {
     transform: translateY(-3px);
     border-color: rgba(29,169,192,0.4);
