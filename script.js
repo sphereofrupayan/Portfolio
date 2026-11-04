@@ -1273,6 +1273,20 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     const total = cards.length;
     const mobileCarousel = window.matchMedia('(max-width: 700px)');
 
+    function moveMotionColor(event) {
+        const rect = carouselWrapper.getBoundingClientRect();
+        const x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+        const y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
+        carouselWrapper.style.setProperty('--motion-cursor-x', `${x}%`);
+        carouselWrapper.style.setProperty('--motion-cursor-y', `${y}%`);
+    }
+
+    carouselWrapper.addEventListener('pointermove', moveMotionColor, { passive: true });
+    carouselWrapper.addEventListener('pointerleave', () => {
+        carouselWrapper.style.removeProperty('--motion-cursor-x');
+        carouselWrapper.style.removeProperty('--motion-cursor-y');
+    });
+
     cards.forEach((_, i) => {
         const dot = document.createElement('span');
         dot.addEventListener('click', () => scrollToIndex(i));
