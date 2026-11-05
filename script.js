@@ -2654,3 +2654,83 @@ in the navigation bar.`;
         if (key) key.classList.remove('is-pressed');
     });
 })();
+
+(function certificateBooklet() {
+    const booklet = document.querySelector('[data-certificate-booklet]');
+    const stage = document.querySelector('[data-certificate-stage]');
+    const lightbox = document.querySelector('[data-certificate-lightbox]');
+    if (!booklet || !stage || !lightbox) return;
+
+    const pages = Array.from(booklet.querySelectorAll('[data-certificate-page]'));
+    const dots = Array.from(booklet.querySelectorAll('[data-certificate-dot]'));
+    const counter = booklet.querySelector('.certificate-page-count');
+    const prev = booklet.querySelector('[data-certificate-prev]');
+    const next = booklet.querySelector('[data-certificate-next]');
+    const close = lightbox.querySelector('[data-certificate-lightbox-close]');
+    const lightboxImage = lightbox.querySelector('[data-certificate-lightbox-image]');
+    let activeIndex = 0;
+
+    function showPage(index, returnFocus) {
+        const nextIndex = (index + pages.length) % pages.length;
+        if (nextIndex === activeIndex && pages[activeIndex]?.classList.contains('is-active')) return;
+        const previousIndex = activeIndex;
+        activeIndex = nextIndex;
+        booklet.dataset.pageDirection = activeIndex >= previousIndex ? 'forward' : 'backward';
+        pages.forEach((page, pageIndex) => {
+            const isActive = pageIndex === activeIndex;
+            page.hidden = !isActive;
+            page.classList.toggle('is-active', isActive);
+        });
+        dots.forEach((dot, dotIndex) => {
+            const isActive = dotIndex === activeIndex;
+            dot.classList.toggle('is-active', isActive);
+            dot.setAttribute('aria-selected', String(isActive));
+        });
+        if (counter) counter.textContent = `${String(activeIndex + 1).padStart(2, '0')} / ${String(pages.length).padStart(2, '0')}`;
+        if (returnFocus) dots[activeIndex].focus();
+    }
+
+    prev.addEventListener('click', () => showPage(activeIndex - 1));
+    next.addEventListener('click', () => showPage(activeIndex + 1));
+    dots.forEach((dot, index) => dot.addEventListener('click', () => showPage(index, true)));
+
+    booklet.addEventListener('keydown', event => {
+        if (event.key === 'ArrowLeft') { event.preventDefault(); showPage(activeIndex - 1, true); }
+        if (event.key === 'ArrowRight') { event.preventDefault(); showPage(activeIndex + 1, true); }
+    });
+
+    function setBookState(isOpen) {
+        booklet.classList.toggle('is-open', isOpen);
+        booklet.classList.toggle('is-closed', !isOpen);
+        booklet.dataset.scrollState = isOpen ? 'open' : 'closed';
+        booklet.inert = !isOpen;
+    }
+
+    // Opening is presentation-only. Certificate browsing is intentionally
+    // limited to the visible navigation controls, never the page scroll.
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion || !('IntersectionObserver' in window)) {
+        setBookState(true);
+    } else {
+        const bookObserver = new IntersectionObserver(entries => {
+            const entry = entries[0];
+            setBookState(entry.isIntersecting && entry.intersectionRatio >= 0.22);
+        }, { threshold: [0, 0.22, 0.45] });
+        bookObserver.observe(stage);
+    }
+
+    booklet.querySelectorAll('[data-certificate-zoom]').forEach(button => {
+        button.addEventListener('click', () => {
+            const image = button.closest('.certificate-page').querySelector('img');
+            lightboxImage.src = image.currentSrc || image.src;
+            lightboxImage.alt = image.alt;
+            lightbox.showModal();
+            close.focus();
+        });
+    });
+
+    close.addEventListener('click', () => lightbox.close());
+    lightbox.addEventListener('click', event => {
+        if (event.target === lightbox) lightbox.close();
+    });
+})();
