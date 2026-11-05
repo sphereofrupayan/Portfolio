@@ -1,3 +1,55 @@
+(function moveStudioFooter() {
+    const showcase = document.getElementById('laptop-showcase');
+    const studioFooter = document.querySelector('.studio-footer');
+    const scene = showcase?.querySelector('.laptop-scene');
+
+    if (!showcase || !studioFooter || !scene) return;
+
+    studioFooter.appendChild(scene);
+    showcase.remove();
+})();
+
+(function trackStudioEyes() {
+    const character = document.getElementById('deskCharacter');
+    const pupils = character ? character.querySelectorAll('.character-pupil') : [];
+    if (!character || !pupils.length) return;
+
+    let eyeFrame = 0;
+    let pointerX = 0;
+    let pointerY = 0;
+
+    function updateCharacterEyes() {
+        eyeFrame = 0;
+        const bounds = character.getBoundingClientRect();
+        const deltaX = pointerX - (bounds.left + bounds.width / 2);
+        const deltaY = pointerY - (bounds.top + bounds.height * 0.39);
+        const distance = Math.hypot(deltaX, deltaY);
+        const travel = Math.min(3.5, distance);
+        const x = distance ? deltaX / distance * travel : 0;
+        const y = distance ? deltaY / distance * travel : 0;
+
+        pupils.forEach(pupil => {
+            pupil.style.transform = `translate(${x}px, ${y}px)`;
+        });
+    }
+
+    function queueEyeUpdate(event) {
+        pointerX = event.clientX;
+        pointerY = event.clientY;
+        if (!eyeFrame) eyeFrame = requestAnimationFrame(updateCharacterEyes);
+    }
+
+    function resetCharacterEyes() {
+        pupils.forEach(pupil => {
+            pupil.style.transform = '';
+        });
+    }
+
+    window.addEventListener('pointermove', queueEyeUpdate, { passive: true });
+    window.addEventListener('blur', resetCharacterEyes);
+    document.addEventListener('pointerleave', resetCharacterEyes);
+})();
+
 (function () {
     const feedbackToast = document.getElementById('feedback-toast');
     if (!feedbackToast) return;
@@ -1051,6 +1103,7 @@ sendBtn.addEventListener("click", sendMessage);
 (function () {
     const canvas = document.getElementById('footer-bubble-canvas');
     if (!canvas) return;
+    if (canvas.parentElement?.classList.contains('studio-footer')) return;
     const ctx = canvas.getContext('2d');
     const wrapper = canvas.parentElement;
 
