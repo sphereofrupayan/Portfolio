@@ -1,0 +1,7 @@
+.git/
+.vercel/
+.venv/
+.env*
+__pycache__/
+*.pyc
+Pointer.exe
