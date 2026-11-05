@@ -3459,6 +3459,137 @@ nav ul li.nav-links a:hover,
     overflow: hidden;
 }
 
+/* The illustrated desk replaces the former interactive laptop as the final scene. */
+.studio-footer.apple-footer {
+    position: relative;
+    min-height: clamp(300px, 29vw, 410px);
+    padding: 0;
+    overflow: hidden;
+    isolation: isolate;
+    background: #0f0f0f;
+}
+
+.studio-footer > canvas,
+.studio-footer > .footer-content {
+    display: none;
+}
+
+.studio-footer .laptop-scene {
+    position: absolute;
+    inset: 0;
+}
+
+.studio-footer .scene-ceiling,
+.studio-footer .scene-wall-art,
+.studio-footer .scene-pendant {
+    display: none;
+}
+
+.studio-footer .scene-desk {
+    right: 3%;
+    bottom: 0;
+    left: 3%;
+    height: 36%;
+}
+
+.studio-footer .scene-plant {
+    bottom: 35%;
+}
+
+.studio-footer .scene-character {
+    bottom: 33%;
+}
+
+.studio-footer .scene-label {
+    right: auto;
+    bottom: 14%;
+    left: 50%;
+    display: block;
+    color: rgba(220, 222, 214, 0.56);
+    font: 600 clamp(0.5rem, 0.68vw, 0.64rem)/1.2 'Poppins', sans-serif;
+    letter-spacing: 0.26em;
+    text-align: center;
+    transform: translateX(-50%);
+    white-space: nowrap;
+}
+
+.studio-footer .scene-desk-brand {
+    top: 25%;
+    right: auto;
+    left: 50%;
+    width: auto;
+    align-items: center;
+    text-align: center;
+    transform: translateX(-50%);
+    animation: none;
+}
+
+.studio-footer .desk-copyright {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: rgba(220, 222, 214, 0.68);
+    font: 500 clamp(0.58rem, 0.78vw, 0.72rem)/1.2 'Poppins', sans-serif;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+    white-space: nowrap;
+}
+
+.studio-footer .desk-copyright::before {
+    content: '';
+    width: 28px;
+    height: 1px;
+    background: linear-gradient(90deg, #c6a879, #789b83);
+    box-shadow: 0 0 8px rgba(198, 168, 121, 0.28);
+}
+
+@media (max-width: 600px) {
+    .studio-footer.apple-footer {
+        min-height: 260px;
+    }
+
+    .studio-footer .scene-desk {
+        right: 0;
+        bottom: 0;
+        left: 0;
+        height: 36%;
+    }
+
+    .studio-footer .scene-plant-left {
+        bottom: 35%;
+    }
+
+    .studio-footer .scene-character {
+        top: auto;
+        right: 2%;
+        bottom: 32%;
+        width: clamp(92px, 27vw, 120px);
+    }
+
+    .studio-footer .scene-desk-brand {
+        top: 19%;
+        right: auto;
+        left: 50%;
+        width: auto;
+    }
+
+    .studio-footer .desk-copyright {
+        font-size: 0.46rem;
+        letter-spacing: 0.08em;
+    }
+
+    .studio-footer .desk-copyright::before {
+        width: 16px;
+    }
+
+    .studio-footer .scene-label {
+        bottom: 13%;
+        font-size: 0.42rem;
+        letter-spacing: 0.16em;
+    }
+}
+
 
 #footer-bubble-canvas {
     position: absolute;
