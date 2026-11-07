@@ -147,7 +147,7 @@ Other Technologies:
 * Live Demo:
   https://wavify18.netlify.app/
 
-2. Rusho.Bot
+2. AyronAI
 
 * A personal AI portfolio assistant developed for the portfolio website.
 * Built using HTML, CSS, JavaScript, Python (Flask), and the Groq API.
@@ -155,7 +155,7 @@ Other Technologies:
 * Supports multiple AI models, weather updates, live cricket scores, and portfolio knowledge.
 * Demonstrates practical experience with frontend development, backend development, API integration and LLM-based applications.
 * Live Demo:
-  https://rushobot.onrender.com/
+  https://ayronai.vercel.app/
 
 3. Eye Controlled Mouse
 
@@ -357,9 +357,9 @@ What is CipherSquad?
 
 CipherSquad was Rupayan's team during the Code2Create hackathon.
 
-What is the difference between MailMate and Rusho.Bot?
+What is the difference between MailMate and AyronAI?
 
-MailMate was the project developed by CipherSquad for the Code2Create hackathon, while Rusho.Bot is Rupayan's personal AI portfolio assistant.
+MailMate was the project developed by CipherSquad for the Code2Create hackathon, while AyronAI is Rupayan's personal AI portfolio assistant.
 
 ---
 
@@ -501,19 +501,19 @@ He works with MySQL and Oracle Database 21c.
 
 What projects has Rupayan built?
 
-Rupayan has built Wavify, Rusho.Bot, Eye Controlled Mouse and Hand Gesture Control. He has also worked on MailMate as part of the CipherSquad team during Code2Create.
+Rupayan has built Wavify, AyronAI, Eye Controlled Mouse and Hand Gesture Control. He has also worked on MailMate as part of the CipherSquad team during Code2Create.
 
-What is Rusho.Bot?
+What is AyronAI?
 
-Rusho.Bot is a personal AI portfolio assistant designed to answer questions about Rupayan's education, skills, projects, achievements and experience.
+AyronAI is a personal AI portfolio assistant designed to answer questions about Rupayan's education, skills, projects, achievements and experience.
 
 Does Rupayan have experience with AI?
 
-Yes. Rupayan has experience integrating AI APIs and building AI-powered applications such as Rusho.Bot. He also participated in an AI-focused hackathon project through MailMate.
+Yes. Rupayan has experience integrating AI APIs and building AI-powered applications such as AyronAI. He also participated in an AI-focused hackathon project through MailMate.
 
 Does Rupayan have experience with LLMs?
 
-Yes. Rupayan has practical experience integrating large language model APIs into applications, including his AI portfolio assistant Rusho.Bot.
+Yes. Rupayan has practical experience integrating large language model APIs into applications, including his AI portfolio assistant AyronAI.
 
 Does Rupayan know Computer Vision?
 
