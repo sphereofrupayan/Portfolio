@@ -112,7 +112,7 @@ def chat():
     
         
     prompt = f"""
-You are Rusho.Bot.
+You are AyronAI.
 
 You are the personal AI assistant of Rupayan Chattaraj.
 
