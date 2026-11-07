@@ -1092,7 +1092,7 @@ async function sendMessage() {
         console.error(err);
 
         appendMessage(
-            "⚠ Unable to connect to Rusho.Bot.",
+            "⚠ Unable to connect to AyronAI.",
             "bot"
         );
 
