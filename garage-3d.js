@@ -162,7 +162,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     }
     const glowTex = createFloorGlowTexture();
 
-    // Actual 3D car assets in C:\Users\rupay\OneDrive\Desktop\Projects\Portfolio\cars
+    // Actual 3D car & motorcycle assets in C:\Users\rupay\OneDrive\Desktop\Projects\Portfolio\cars
     const CAR_BAYS = [
         {
             name: '1962 Ferrari 250 GTO',
@@ -170,6 +170,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             pos: new THREE.Vector3(0, 0, 0),
             bayYaw: 0.48,
             targetLength: 4.55,
+            plinthRadius: 3.05,
+            camRadius: 6.6,
             paintHints: ['mm_ext', 'ext', 'paint', 'body'],
             fallbackHex: 0xc81c24
         },
@@ -179,6 +181,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             pos: new THREE.Vector3(9.5, 0, -9.5),
             bayYaw: -0.52,
             targetLength: 4.85,
+            plinthRadius: 3.05,
+            camRadius: 6.6,
             paintHints: ['mm_ext', 'ext', 'paint', 'body'],
             fallbackHex: 0x1a78d8
         },
@@ -188,24 +192,52 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             pos: new THREE.Vector3(-8.5, 0, -19.5),
             bayYaw: 0.56,
             targetLength: 4.75,
+            plinthRadius: 3.05,
+            camRadius: 6.6,
             paintHints: ['grey_car_paint', 'paint', 'body'],
             fallbackHex: 0x62748a
         },
         {
+            name: 'Sports Bike',
+            url: 'cars/sports_bike.glb',
+            pos: new THREE.Vector3(8.5, 0, -29.5),
+            bayYaw: -0.58,
+            targetLength: 2.35,
+            plinthRadius: 2.05,
+            camRadius: 4.15,
+            paintHints: ['carpaint_red', 'paintred', 'paintgoldsemi'],
+            fallbackHex: 0xc81c24
+        },
+        {
+            name: 'Royal Enfield',
+            url: 'cars/bike_-_royal_enfield.glb',
+            pos: new THREE.Vector3(-8.5, 0, -39.5),
+            bayYaw: 0.54,
+            targetLength: 2.45,
+            plinthRadius: 2.05,
+            camRadius: 4.25,
+            paintHints: ['material_0'],
+            fallbackHex: 0x3b4d3e
+        },
+        {
             name: 'Lightning McQueen',
             url: 'cars/pixar_cars_series_lightning_mcqueen.glb',
-            pos: new THREE.Vector3(8.5, 0, -29.5),
+            pos: new THREE.Vector3(8.5, 0, -49.5),
             bayYaw: -0.45,
             targetLength: 4.65,
+            plinthRadius: 3.05,
+            camRadius: 6.6,
             paintHints: ['body', 'paint'],
             fallbackHex: 0xe62429
         },
         {
             name: '2026 Red Bull RB22',
             url: 'cars/2026_redbull_rb22.glb',
-            pos: new THREE.Vector3(0, 0, -40.5),
+            pos: new THREE.Vector3(0, 0, -60.5),
             bayYaw: 0.36,
             targetLength: 5.35,
+            plinthRadius: 3.25,
+            camRadius: 7.0,
             paintHints: ['redbull_paint', 'redbull_color', 'paint'],
             fallbackHex: 0x162b5c
         }
@@ -223,14 +255,15 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         const group = new THREE.Group();
         group.position.copy(bay.pos);
 
+        const pRad = bay.plinthRadius || 3.05;
         // Sleek brushed-graphite studio turntable plinth
-        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.05, 3.12, 0.04, 72), plinthMat);
+        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(pRad, pRad + 0.07, 0.04, 72), plinthMat);
         plinth.position.y = 0.02;
         plinth.receiveShadow = true;
         group.add(plinth);
 
         // Delicate hairline accent ring around the turntable
-        const ringGeo = new THREE.RingGeometry(3.07, 3.11, 72);
+        const ringGeo = new THREE.RingGeometry(pRad + 0.02, pRad + 0.06, 72);
         const ringMat = new THREE.MeshBasicMaterial({
             color: bay.fallbackHex,
             side: THREE.DoubleSide,
@@ -251,28 +284,30 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             depthWrite: false,
             blending: THREE.AdditiveBlending
         });
-        const pool = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 8.2), poolMat);
+        const pool = new THREE.Mesh(new THREE.PlaneGeometry(pRad * 2.7, pRad * 2.7), poolMat);
         pool.rotation.x = -Math.PI / 2;
         pool.position.y = 0.006;
         group.add(pool);
 
-        // Suspended Overhead Studio Diffused Lightbox Panel (reflects cleanly on car roof & hood)
-        const softboxHousing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 6.2), plinthMat);
+        // Suspended Overhead Studio Diffused Lightbox Panel (reflects cleanly on vehicle body & tank)
+        const sbW = pRad < 2.5 ? 2.9 : 4.4;
+        const sbL = pRad < 2.5 ? 4.0 : 6.2;
+        const softboxHousing = new THREE.Mesh(new THREE.BoxGeometry(sbW, 0.12, sbL), plinthMat);
         softboxHousing.position.set(0, 5.45, 0);
         group.add(softboxHousing);
 
-        const softboxPanel = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 5.9), softboxDiffuserMat);
+        const softboxPanel = new THREE.Mesh(new THREE.PlaneGeometry(sbW - 0.3, sbL - 0.3), softboxDiffuserMat);
         softboxPanel.rotation.x = Math.PI / 2;
         softboxPanel.position.set(0, 5.38, 0);
         group.add(softboxPanel);
 
         // Subtle vertical studio rim light strip behind the bay
         const portalMat = new THREE.MeshBasicMaterial({ color: bay.fallbackHex, transparent: true, opacity: 0.72 });
-        const topBar = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.045, 0.045), portalMat);
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(sbW + 1.2, 0.045, 0.045), portalMat);
         topBar.position.set(0, 4.1, -3.5);
         group.add(topBar);
 
-        // Car holder wrapper (rotates smoothly on top of plinth)
+        // Car/bike holder wrapper (rotates smoothly on top of plinth)
         const carHolder = new THREE.Group();
         carHolder.position.y = 0.04;
         carHolder.rotation.y = bay.bayYaw;
@@ -297,20 +332,20 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     const ceilingLightMat = new THREE.MeshBasicMaterial({ color: 0xeaf4ff });
 
     // Left & Right Interior Garage Walls + Back Wall
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 11, 66), wallMat);
-    leftWall.position.set(-16.5, 5.5, -20);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 11, 88), wallMat);
+    leftWall.position.set(-16.5, 5.5, -31);
     garageHouse.add(leftWall);
 
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 11, 66), wallMat);
-    rightWall.position.set(16.5, 5.5, -20);
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 11, 88), wallMat);
+    rightWall.position.set(16.5, 5.5, -31);
     garageHouse.add(rightWall);
 
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(33.4, 11, 0.4), wallMat);
-    backWall.position.set(0, 5.5, -53);
+    backWall.position.set(0, 5.5, -75);
     garageHouse.add(backWall);
 
-    // Steel Columns, Roof Trusses & Overhead Light Bars along the garage house
-    for (let z = 6; z >= -50; z -= 8) {
+    // Steel Columns, Roof Trusses & Overhead Light Bars along the studio house
+    for (let z = 6; z >= -70; z -= 8) {
         [-16.1, 16.1].forEach(x => {
             const col = new THREE.Mesh(new THREE.BoxGeometry(0.48, 10.6, 0.48), steelMat);
             col.position.set(x, 5.3, z);
@@ -652,12 +687,14 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         lookTarget.lerpVectors(CAR_BAYS[i0].pos, CAR_BAYS[i1].pos, alpha);
         lookTarget.y += 0.78 - smoothPY * 0.25;
 
-        // Smooth 360° showroom orbit + mouse parallax around the active vehicle
+        // Smooth 360° showroom orbit + mouse parallax around the active vehicle (closer framing for motorcycles)
         const orbitAngle = elapsed * 0.22 + smoothPX * 1.15 + smoothScroll * 1.6;
-        const radius = 6.6;
+        const r0 = CAR_BAYS[i0].camRadius || 6.6;
+        const r1 = CAR_BAYS[i1].camRadius || 6.6;
+        const radius = r0 + (r1 - r0) * alpha;
         desiredCamPos.set(
             lookTarget.x + Math.sin(orbitAngle) * radius,
-            2.15 + Math.sin(elapsed * 0.38) * 0.14 - smoothPY * 0.45,
+            (radius < 5.0 ? 1.65 : 2.15) + Math.sin(elapsed * 0.38) * 0.12 - smoothPY * 0.42,
             lookTarget.z + Math.cos(orbitAngle) * radius
         );
 
@@ -695,11 +732,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             decor.carHolder.rotation.y = CAR_BAYS[idx].bayYaw + elapsed * 0.12;
         });
 
-        // Animate mounted car photo frames inside the garage house & match active car color
+        // Animate mounted car photo frames inside the studio house & match active vehicle color
         frameBorderMat.color.copy(curAccent);
-        const frameSpan = 54;
+        const frameSpan = 74;
         wallPhotoFrames.forEach(({ frameGroup, baseZ, idx }) => {
-            const shiftedZ = ((baseZ + elapsed * 1.1 + 48) % frameSpan + frameSpan) % frameSpan - 48;
+            const shiftedZ = ((baseZ + elapsed * 1.1 + 68) % frameSpan + frameSpan) % frameSpan - 68;
             frameGroup.position.z = shiftedZ;
             frameGroup.position.y = 3.35 + Math.sin(elapsed * 1.1 + idx * 0.85) * 0.18;
         });
