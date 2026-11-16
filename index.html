@@ -68,6 +68,115 @@
 </div>
 <body>
 
+    <!-- Intro video splash: plays full video, only audio fades at the end, then switches to main page -->
+    <div id="intro-overlay" role="dialog" aria-label="Intro video">
+        <video id="intro-video" src="Rupayan_Chattaraj_Presents_Logo_Intro_1080p.mp4" autoplay playsinline preload="auto"></video>
+        <button type="button" id="intro-sound" aria-label="Unmute intro" hidden>🔇 Tap for sound</button>
+        <button type="button" id="intro-skip" aria-label="Skip intro">Skip ›</button>
+    </div>
+    <script>
+    (function () {
+        var overlay = document.getElementById('intro-overlay');
+        var video = document.getElementById('intro-video');
+        var skipBtn = document.getElementById('intro-skip');
+        var soundBtn = document.getElementById('intro-sound');
+        var root = document.documentElement;
+        var done = false;
+        var audioCtx = null;
+        var gainNode = null;
+
+        root.classList.add('intro-active');
+
+        function setupWebAudio() {
+            if (audioCtx) return;
+            try {
+                var Ctx = window.AudioContext || window.webkitAudioContext;
+                if (!Ctx) return;
+                audioCtx = new Ctx();
+                var source = audioCtx.createMediaElementSource(video);
+                gainNode = audioCtx.createGain();
+                gainNode.gain.value = 1;
+                source.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+            } catch (e) {
+                // Fallback to video.volume if MediaElementSource is unavailable
+            }
+        }
+
+        function finish() {
+            if (done) return;
+            done = true;
+            video.volume = 0;
+            if (gainNode) {
+                try { gainNode.gain.value = 0; } catch (e) {}
+            }
+            video.pause();
+            root.classList.remove('intro-active');
+            overlay.remove();
+            window.dispatchEvent(new CustomEvent('intro-finished'));
+        }
+
+        // Switch to main page ONLY when the full video finishes playing (or user clicks Skip / video errors)
+        video.addEventListener('ended', finish);
+        video.addEventListener('error', finish);
+        skipBtn.addEventListener('click', finish);
+        soundBtn.addEventListener('click', function () {
+            setupWebAudio();
+            if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            video.muted = false;
+            video.play();
+            soundBtn.hidden = true;
+        });
+
+        // Try playing with sound first; if browser autoplay policy blocks unmuted playback,
+        // play muted and offer the button to unmute on tap/click.
+        video.muted = false;
+        var p = video.play();
+        if (p && p.then) {
+            p.then(function () {
+                setupWebAudio();
+            }).catch(function () {
+                video.muted = true;
+                soundBtn.hidden = false;
+                video.play().catch(finish);
+            });
+        }
+
+        // Slowly fade ONLY the audio (never the video visual) over the last FADE_SECONDS of the video.
+        var FADE_SECONDS = 4;
+        function fadeAudioOnly() {
+            if (done) return;
+            var d = video.duration;
+            if (d && isFinite(d) && d > 0) {
+                var remaining = Math.max(0, d - video.currentTime);
+                var vol = 1;
+                if (remaining <= FADE_SECONDS) {
+                    var t = remaining / FADE_SECONDS;
+                    // Smooth cosine/quadratic ease-out so the audio fades gently to silence
+                    vol = Math.max(0, Math.min(1, t * t));
+                }
+                video.volume = vol;
+                if (gainNode && audioCtx) {
+                    try {
+                        gainNode.gain.setValueAtTime(vol, audioCtx.currentTime);
+                    } catch (e) {}
+                }
+            }
+            requestAnimationFrame(fadeAudioOnly);
+        }
+        video.addEventListener('timeupdate', fadeAudioOnly);
+        requestAnimationFrame(fadeAudioOnly);
+    })();
+    </script>
+
+    <!-- 3D Car Garage Background for the Main Page -->
+    <div id="garage-3d-bg" aria-hidden="true">
+        <canvas id="garage-3d-canvas"></canvas>
+        <div class="garage-3d-vignette"></div>
+    </div>
+
 
 
 
@@ -1250,6 +1359,7 @@
     </aside>
     <script src="https://unpkg.com/@lottiefiles/dotlottie-wc@0.9.14/dist/dotlottie-wc.js" type="module"></script>
     <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
     <script src="script.js"></script>
 </body>
 </html>

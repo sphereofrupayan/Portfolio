@@ -2346,23 +2346,23 @@ nav ul li.nav-links a:hover,
 
 .Projects {
     min-height: auto;
-    padding: 100px 20px 40px;
+    padding: 56px 20px 0;
     text-align: center;
 }
 
 .kinetic-projects-container {
     position: relative;
   
-    padding: 20px 20px 100px;
+    padding: 0 20px;
     width: 100%;
 }
 .internship-section {
     position: relative;
-    min-height: 100vh;
+    min-height: auto;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: clamp(60px, 10vh, 110px) clamp(20px, 6vw, 80px);
+    padding: clamp(16px, 3vh, 32px) clamp(20px, 6vw, 80px);
     background: #111111;
     overflow: hidden;
 }
@@ -5303,7 +5303,7 @@ nav ul li.nav-links a:hover,
 }
 .carousel-3d-scroll {
     position: relative;
-    height: 500vh;
+    height: 300vh;
     --carousel-radius: clamp(270px, 30vw, 350px);
 }
 
@@ -5776,9 +5776,9 @@ nav ul li.nav-links a:hover,
 }
 
 @media (max-width: 700px) {
-    .kinetic-projects-container { padding: 12px 12px 72px; }
+    .kinetic-projects-container { padding: 0 12px; }
     .kinetic-projects-container { overflow: visible; }
-    .carousel-3d-scroll { height: 260vh; }
+    .carousel-3d-scroll { height: 220vh; }
     .carousel-3d-scroll { --carousel-radius: min(72vw, 290px); }
     .carousel-3d-wrapper { width: 100%; }
     .carousel-3d-wrapper {
@@ -6120,7 +6120,7 @@ nav ul li.nav-links a:hover,
 
 .projects-intro {
     max-width: 570px;
-    margin: 22px auto 0;
+    margin: 12px auto 0;
     color: rgba(255,255,255,0.56);
     font-family: 'Poppins', sans-serif;
     font-size: clamp(0.78rem, 1.25vw, 0.92rem);
@@ -7605,4 +7605,76 @@ nav ul li.nav-links a:hover,
     .certificate-scroll-stage { margin-top: 0; }
     .certificate-scroll-stage .certificate-booklet.is-closed { transform: rotateX(2deg) rotateY(-2deg) scaleX(.94); }
     .certificate-scroll-stage .certificate-page { min-height: 0; }
+}
+
+/* ===== Intro video splash (video plays full without fading; only audio fades) ===== */
+html.intro-active, html.intro-active body { overflow: hidden !important; }
+#intro-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 1;
+}
+#intro-video { width: 100%; height: 100%; object-fit: cover; background: #000; }
+#intro-skip, #intro-sound {
+    position: absolute;
+    bottom: 24px;
+    padding: 8px 16px;
+    font: 500 .85rem 'Poppins', sans-serif;
+    color: #fff;
+    background: rgba(255,255,255,.12);
+    border: 1px solid rgba(255,255,255,.3);
+    border-radius: 999px;
+    backdrop-filter: blur(6px);
+    cursor: pointer;
+}
+#intro-skip { right: 24px; }
+#intro-sound { left: 24px; }
+#intro-skip:hover, #intro-sound:hover { background: rgba(255,255,255,.25); }
+#intro-sound[hidden] { display: none; }
+
+/* ===== 3D Car Garage Main Page Background ===== */
+#garage-3d-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    background: #07090d;
+}
+#garage-3d-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.garage-3d-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+        radial-gradient(ellipse 90% 72% at 50% 54%, rgba(6, 10, 16, 0.08) 0%, rgba(5, 8, 13, 0.56) 76%, rgba(4, 6, 10, 0.84) 100%),
+        linear-gradient(180deg, rgba(5, 8, 12, 0.48) 0%, rgba(5, 8, 12, 0.10) 28%, rgba(5, 8, 12, 0.14) 72%, rgba(5, 8, 12, 0.68) 100%);
+}
+body > section,
+body > footer {
+    position: relative;
+    z-index: 2;
+}
+#portfolio-cube-section {
+    background: transparent !important;
+}
+.cube-intro h2,
+.cube-intro p,
+.cube-eyebrow {
+    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.85), 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+.internship-section,
+.certificates-section,
+#Testimonials,
+#contact {
+    background: rgba(11, 13, 18, 0.72) !important;
 }
