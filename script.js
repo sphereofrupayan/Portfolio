@@ -1,3 +1,70 @@
+const observeCanvasVisibility = (() => {
+    const callbacks = new WeakMap();
+    const io = typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+                const cb = callbacks.get(entry.target);
+                if (cb) cb(entry.isIntersecting);
+            });
+        }, { rootMargin: '120px 0px' })
+        : null;
+    return function (el, onChange) {
+        if (!io || !el) {
+            onChange(true);
+            return () => {};
+        }
+        callbacks.set(el, onChange);
+        io.observe(el);
+        return () => {
+            callbacks.delete(el);
+            io.unobserve(el);
+        };
+    };
+})();
+
+function createVisibilityLoop(el, onFrame, onResume) {
+    let visible = false;
+    let running = false;
+    let rafId = 0;
+
+    function tick(ts) {
+        rafId = 0;
+        if (!visible || !running) return;
+        onFrame(ts);
+        if (visible && running) {
+            rafId = requestAnimationFrame(tick);
+        }
+    }
+
+    observeCanvasVisibility(el, (nextVisible) => {
+        visible = nextVisible;
+        if (visible && running && !rafId) {
+            if (onResume) onResume();
+            rafId = requestAnimationFrame(tick);
+        } else if (!visible && rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+    });
+
+    return {
+        start() {
+            running = true;
+            if (visible && !rafId) {
+                if (onResume) onResume();
+                rafId = requestAnimationFrame(tick);
+            }
+        },
+        stop() {
+            running = false;
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
+        }
+    };
+}
+
 (function moveStudioFooter() {
     const showcase = document.getElementById('laptop-showcase');
     const studioFooter = document.querySelector('.studio-footer');
@@ -249,8 +316,6 @@
             drawIcon(hovered, hovered.x, hovered.y, 1.25, true);
             drawTooltip(hovered, hovered.x, hovered.y);
         }
-
-        requestAnimationFrame(frame);
     }
 
     canvas.addEventListener('mousemove', e => {
@@ -274,10 +339,11 @@
         resize();
     });
 
+    const loop = createVisibilityLoop(wrapper || canvas, frame, () => { lastTs = null; });
     requestAnimationFrame(() => {
         requestAnimationFrame(() => {
             resize();
-            requestAnimationFrame(frame);
+            loop.start();
         });
     });
 })();
@@ -626,7 +692,8 @@ document.addEventListener("DOMContentLoaded", () => {
     let width = 0;
     let height = 0;
     let dpr = 1;
-    let animationFrame;
+    let mirrorWidth = 0;
+    let mirrorHeight = 0;
     let lastTime = 0;
     let sequenceIndex = 0;
     const pointer = { x: 0, y: 0, active: false };
@@ -698,8 +765,10 @@ function makeParticle(index, rect) {
 
         if (mirrorCanvas && mirrorCard) {
             const mirrorRect = mirrorCard.getBoundingClientRect();
-            mirrorCanvas.width = Math.round(mirrorRect.width * dpr);
-            mirrorCanvas.height = Math.round(mirrorRect.height * dpr);
+            mirrorWidth = mirrorRect.width;
+            mirrorHeight = mirrorRect.height;
+            mirrorCanvas.width = Math.round(mirrorWidth * dpr);
+            mirrorCanvas.height = Math.round(mirrorHeight * dpr);
             mirrorCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         }
 
@@ -767,14 +836,12 @@ function makeParticle(index, rect) {
             ctx.fill();
         });
         ctx.globalAlpha = 1;
-        if (mirrorCanvas && mirrorCtx && mirrorCard) {
-            const mirrorRect = mirrorCard.getBoundingClientRect();
-            mirrorCtx.clearRect(0, 0, mirrorRect.width, mirrorRect.height);
+        if (mirrorCanvas && mirrorCtx && mirrorWidth > 0 && mirrorHeight > 0) {
+            mirrorCtx.clearRect(0, 0, mirrorWidth, mirrorHeight);
             mirrorCtx.globalAlpha = 0.8;
-            mirrorCtx.drawImage(canvas, 0, 0, width, height, 0, 0, mirrorRect.width, mirrorRect.height);
+            mirrorCtx.drawImage(canvas, 0, 0, width, height, 0, 0, mirrorWidth, mirrorHeight);
             mirrorCtx.globalAlpha = 1;
         }
-        animationFrame = requestAnimationFrame(draw);
     }
 
     stage.addEventListener('pointermove', event => {
@@ -785,10 +852,11 @@ function makeParticle(index, rect) {
     });
     stage.addEventListener('pointerleave', () => { pointer.active = false; });
     window.addEventListener('resize', resize);
+    const loop = createVisibilityLoop(stage, draw, () => { lastTime = performance.now(); });
     resize();
     setInterval(startNextShape, 4200);
-    animationFrame = requestAnimationFrame(draw);
-    window.addEventListener('pagehide', () => cancelAnimationFrame(animationFrame), { once: true });
+    loop.start();
+    window.addEventListener('pagehide', () => loop.stop(), { once: true });
 })();
 
 
@@ -1192,8 +1260,6 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
             ctx.fillStyle = p.color + p.alpha + ')';
             ctx.fill();
         });
-
-        requestAnimationFrame(frame);
     }
 
     wrapper.addEventListener('mousemove', e => {
@@ -1210,7 +1276,7 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     window.addEventListener('resize', resize);
 
     resize();
-    requestAnimationFrame(frame);
+    createVisibilityLoop(wrapper || canvas, frame).start();
 })();
 (function () {
     const canvas = document.getElementById('projects-bubble-canvas');
@@ -1291,8 +1357,6 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
             ctx.fillStyle = `rgba(255,255,255,${p.alpha})`;
             ctx.fill();
         });
-
-        requestAnimationFrame(frame);
     }
 
     wrapper.addEventListener('mousemove', e => {
@@ -1307,7 +1371,7 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
 
     window.addEventListener('resize', resize);
     resize();
-    requestAnimationFrame(frame);
+    createVisibilityLoop(wrapper || canvas, frame).start();
 })();
 
 (function () {
@@ -1827,8 +1891,6 @@ class CardAurora {
             ctx.fillStyle = `rgba(255,255,255,${p.alpha})`;
             ctx.fill();
         });
-
-        requestAnimationFrame(frame);
     }
 
     wrapper.addEventListener('mousemove', e => {
@@ -1843,7 +1905,7 @@ class CardAurora {
 
     window.addEventListener('resize', resize);
     resize();
-    requestAnimationFrame(frame);
+    createVisibilityLoop(wrapper || canvas, frame).start();
 })();
 
 (function () {
