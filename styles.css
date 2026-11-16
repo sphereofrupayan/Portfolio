@@ -7607,7 +7607,7 @@ nav ul li.nav-links a:hover,
     .certificate-scroll-stage .certificate-page { min-height: 0; }
 }
 
-/* ===== Intro video splash (video plays full without fading; only audio fades) ===== */
+/* ===== Intro video splash (blank prebuffer, seamless fade transition) ===== */
 html.intro-active, html.intro-active body { overflow: hidden !important; }
 #intro-overlay {
     position: fixed;
@@ -7618,23 +7618,48 @@ html.intro-active, html.intro-active body { overflow: hidden !important; }
     align-items: center;
     justify-content: center;
     opacity: 1;
+    transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity;
 }
-#intro-video { width: 100%; height: 100%; object-fit: cover; background: #000; }
+#intro-overlay.is-leaving {
+    opacity: 0;
+    pointer-events: none;
+}
+#intro-video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background: #000;
+    opacity: 0;
+    transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity, transform;
+    transform: translateZ(0);
+}
+#intro-video.is-ready { opacity: 1; }
+@media (max-aspect-ratio: 1/1) {
+    #intro-video { object-fit: contain; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #intro-overlay, #intro-video { transition-duration: 0.01ms; }
+}
 #intro-skip, #intro-sound {
     position: absolute;
-    bottom: 24px;
-    padding: 8px 16px;
+    bottom: max(20px, env(safe-area-inset-bottom, 20px));
+    z-index: 3;
+    padding: 9px 18px;
     font: 500 .85rem 'Poppins', sans-serif;
     color: #fff;
-    background: rgba(255,255,255,.12);
-    border: 1px solid rgba(255,255,255,.3);
+    background: rgba(12, 18, 30, .62);
+    border: 1px solid rgba(255, 255, 255, .28);
     border-radius: 999px;
-    backdrop-filter: blur(6px);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
 }
-#intro-skip { right: 24px; }
-#intro-sound { left: 24px; }
-#intro-skip:hover, #intro-sound:hover { background: rgba(255,255,255,.25); }
+#intro-skip { right: max(20px, env(safe-area-inset-right, 20px)); }
+#intro-sound { left: max(20px, env(safe-area-inset-left, 20px)); }
+#intro-skip:hover, #intro-sound:hover { background: rgba(56, 168, 255, .26); border-color: rgba(126, 232, 255, .58); }
 #intro-sound[hidden] { display: none; }
 
 /* ===== 3D Car Garage Main Page Background ===== */

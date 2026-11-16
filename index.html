@@ -76,22 +76,49 @@
 </div>
 <body>
 
-    <!-- Intro video splash: plays full video, only audio fades at the end, then switches to main page -->
+    <!-- Intro video splash: blank screen while full video prebuffers, seamless fade playback & transition -->
     <div id="intro-overlay" role="dialog" aria-label="Intro video">
-        <video id="intro-video" src="Rupayan_Chattaraj_Presents_Logo_Intro_1080p.mp4" autoplay playsinline preload="auto"></video>
+        <video id="intro-video" playsinline webkit-playsinline preload="auto" disablepictureinpicture controlslist="nodownload noplaybackrate"></video>
         <button type="button" id="intro-sound" aria-label="Unmute intro" hidden>🔇 Tap for sound</button>
         <button type="button" id="intro-skip" aria-label="Skip intro">Skip ›</button>
     </div>
     <script>
     (function () {
+        var VIDEO_URL = 'Rupayan_Chattaraj_Presents_Logo_Intro_1080p.mp4';
+        var CACHE_NAME = 'portfolio-intro-v2';
+
         var overlay = document.getElementById('intro-overlay');
         var video = document.getElementById('intro-video');
         var skipBtn = document.getElementById('intro-skip');
         var soundBtn = document.getElementById('intro-sound');
         var root = document.documentElement;
+
         var done = false;
+        var videoReadyDispatched = false;
         var audioCtx = null;
         var gainNode = null;
+        var blobUrl = null;
+        var fadeRafId = 0;
+        var abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var tStart = performance.now();
+
+        var stats = {
+            source: 'pending',
+            cached: false,
+            ready: false,
+            preloadMs: 0,
+            waitingCount: 0,
+            stalledCount: 0,
+            readyState: 0,
+            duration: 0,
+            currentTime: 0,
+            paused: true,
+            ended: false,
+            skipped: false,
+            frameDrops: 0,
+            totalFrames: 0
+        };
+        window.__INTRO_VIDEO_STATS__ = stats;
 
         root.classList.add('intro-active');
 
@@ -111,58 +138,91 @@
             }
         }
 
-        function finish() {
+        function updateLiveStats() {
+            stats.readyState = video.readyState;
+            stats.duration = isFinite(video.duration) ? video.duration : stats.duration;
+            stats.currentTime = video.currentTime || 0;
+            stats.paused = video.paused;
+            if (typeof video.getVideoPlaybackQuality === 'function') {
+                var q = video.getVideoPlaybackQuality();
+                stats.frameDrops = q.droppedVideoFrames || 0;
+                stats.totalFrames = q.totalVideoFrames || 0;
+            }
+        }
+
+        function finish(wasSkipped) {
             if (done) return;
             done = true;
+            if (wasSkipped) stats.skipped = true;
+            if (abortCtrl) {
+                try { abortCtrl.abort(); } catch (e) {}
+            }
+            if (fadeRafId) {
+                cancelAnimationFrame(fadeRafId);
+                fadeRafId = 0;
+            }
+            updateLiveStats();
             video.volume = 0;
             if (gainNode) {
                 try { gainNode.gain.value = 0; } catch (e) {}
             }
-            video.pause();
+            try { video.pause(); } catch (e) {}
+
+            // Immediately reveal & start 3D garage while overlay fades out smoothly
             root.classList.remove('intro-active');
-            overlay.remove();
+            if (!videoReadyDispatched) {
+                videoReadyDispatched = true;
+                window.dispatchEvent(new CustomEvent('intro-video-ready'));
+            }
             window.dispatchEvent(new CustomEvent('intro-finished'));
+            overlay.classList.add('is-leaving');
+
+            setTimeout(function () {
+                overlay.remove();
+                if (blobUrl) {
+                    try { URL.revokeObjectURL(blobUrl); } catch (e) {}
+                    blobUrl = null;
+                }
+            }, 500);
         }
 
-        // Switch to main page ONLY when the full video finishes playing (or user clicks Skip / video errors)
-        video.addEventListener('ended', finish);
-        video.addEventListener('error', finish);
-        skipBtn.addEventListener('click', finish);
+        video.addEventListener('waiting', function () {
+            if (stats.ready && !done) stats.waitingCount++;
+        });
+        video.addEventListener('stalled', function () {
+            if (stats.ready && !done) stats.stalledCount++;
+        });
+        video.addEventListener('ended', function () {
+            stats.ended = true;
+            finish(false);
+        });
+        video.addEventListener('error', function () {
+            if (!done) finish(false);
+        });
+        skipBtn.addEventListener('click', function () {
+            finish(true);
+        });
         soundBtn.addEventListener('click', function () {
             setupWebAudio();
             if (audioCtx && audioCtx.state === 'suspended') {
                 audioCtx.resume();
             }
             video.muted = false;
-            video.play();
+            video.play().catch(function () {});
             soundBtn.hidden = true;
         });
 
-        // Try playing with sound first; if browser autoplay policy blocks unmuted playback,
-        // play muted and offer the button to unmute on tap/click.
-        video.muted = false;
-        var p = video.play();
-        if (p && p.then) {
-            p.then(function () {
-                setupWebAudio();
-            }).catch(function () {
-                video.muted = true;
-                soundBtn.hidden = false;
-                video.play().catch(finish);
-            });
-        }
-
-        // Slowly fade ONLY the audio (never the video visual) over the last FADE_SECONDS of the video.
+        // Slowly fade ONLY the audio (never the video visual) over the last 4s of playback
         var FADE_SECONDS = 4;
-        function fadeAudioOnly() {
+        function tickPlayback() {
             if (done) return;
+            updateLiveStats();
             var d = video.duration;
             if (d && isFinite(d) && d > 0) {
                 var remaining = Math.max(0, d - video.currentTime);
                 var vol = 1;
                 if (remaining <= FADE_SECONDS) {
                     var t = remaining / FADE_SECONDS;
-                    // Smooth cosine/quadratic ease-out so the audio fades gently to silence
                     vol = Math.max(0, Math.min(1, t * t));
                 }
                 video.volume = vol;
@@ -172,10 +232,123 @@
                     } catch (e) {}
                 }
             }
-            requestAnimationFrame(fadeAudioOnly);
+            fadeRafId = requestAnimationFrame(tickPlayback);
         }
-        video.addEventListener('timeupdate', fadeAudioOnly);
-        requestAnimationFrame(fadeAudioOnly);
+
+        function startBufferedPlayback() {
+            if (done) return;
+            stats.ready = true;
+            stats.preloadMs = Math.round(performance.now() - tStart);
+            updateLiveStats();
+
+            video.classList.add('is-ready');
+
+            if (!videoReadyDispatched) {
+                videoReadyDispatched = true;
+                window.dispatchEvent(new CustomEvent('intro-video-ready'));
+            }
+
+            video.muted = false;
+            var p = video.play();
+            if (p && p.then) {
+                p.then(function () {
+                    setupWebAudio();
+                    fadeRafId = requestAnimationFrame(tickPlayback);
+                }).catch(function () {
+                    video.muted = true;
+                    soundBtn.hidden = false;
+                    video.play().then(function () {
+                        fadeRafId = requestAnimationFrame(tickPlayback);
+                    }).catch(function () {
+                        finish(false);
+                    });
+                });
+            } else {
+                fadeRafId = requestAnimationFrame(tickPlayback);
+            }
+        }
+
+        function waitUntilCanPlayThrough() {
+            return new Promise(function (resolve) {
+                if (video.readyState >= 4) {
+                    resolve();
+                    return;
+                }
+                var settled = false;
+                var timer = setTimeout(onReady, 2500);
+                function onReady() {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    video.removeEventListener('canplaythrough', onReady);
+                    video.removeEventListener('loadeddata', onLoadedData);
+                    resolve();
+                }
+                function onLoadedData() {
+                    if (video.readyState >= 3 && blobUrl) onReady();
+                }
+                video.addEventListener('canplaythrough', onReady);
+                video.addEventListener('loadeddata', onLoadedData);
+            });
+        }
+
+        async function loadAndPlayCompleteVideo() {
+            try {
+                var blob = null;
+                if ('caches' in window) {
+                    try {
+                        var cache = await caches.open(CACHE_NAME);
+                        var cached = await cache.match(VIDEO_URL);
+                        if (cached && cached.ok) {
+                            blob = await cached.blob();
+                            if (blob && blob.size > 0) {
+                                stats.source = 'cache';
+                                stats.cached = true;
+                            } else {
+                                blob = null;
+                            }
+                        }
+                    } catch (e) {}
+                }
+
+                if (!blob && !done) {
+                    var resp = await fetch(VIDEO_URL, abortCtrl ? { signal: abortCtrl.signal } : undefined);
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    var mimeType = resp.headers.get('content-type') || 'video/mp4';
+                    blob = await resp.blob();
+                    if (done) return;
+
+                    stats.source = 'network-blob';
+                    if ('caches' in window && blob && blob.size > 0) {
+                        try {
+                            var cacheStore = await caches.open(CACHE_NAME);
+                            await cacheStore.put(VIDEO_URL, new Response(blob, {
+                                headers: {
+                                    'Content-Type': mimeType,
+                                    'Content-Length': String(blob.size)
+                                }
+                            }));
+                        } catch (e) {}
+                    }
+                }
+
+                if (done || !blob) return;
+                blobUrl = URL.createObjectURL(blob);
+                video.src = blobUrl;
+                video.load();
+                await waitUntilCanPlayThrough();
+                startBufferedPlayback();
+            } catch (err) {
+                if (done || (err && err.name === 'AbortError')) return;
+                stats.source = 'stream-fallback';
+                video.src = VIDEO_URL;
+                video.load();
+                await waitUntilCanPlayThrough();
+                startBufferedPlayback();
+            }
+        }
+
+        loadAndPlayCompleteVideo();
     })();
     </script>
 

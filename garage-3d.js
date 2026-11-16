@@ -126,13 +126,59 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         return colorTex;
     }
 
+    // Real-time glossy planar floor reflection buffer (5-tap satin blur + Fresnel grazing curve)
+    const getReflectDims = () => ({
+        w: Math.min(640, Math.max(320, Math.round(window.innerWidth * 0.45))),
+        h: Math.min(360, Math.max(180, Math.round(window.innerHeight * 0.45)))
+    });
+    const initReflectDims = getReflectDims();
+    const reflectRT = new THREE.WebGLRenderTarget(initReflectDims.w, initReflectDims.h, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat
+    });
+    const reflectCam = camera.clone();
+    const reflectDrawSize = new THREE.Vector2();
+    const reflectUniforms = {
+        uReflectMap: { value: reflectRT.texture },
+        uReflectRes: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
+        uReflectTexel: { value: new THREE.Vector2(1 / initReflectDims.w, 1 / initReflectDims.h) }
+    };
+
+    function applyGlossyFloorReflection(mat, strength, customProgramKey) {
+        mat.onBeforeCompile = shader => {
+            shader.uniforms.uReflectMap = reflectUniforms.uReflectMap;
+            shader.uniforms.uReflectRes = reflectUniforms.uReflectRes;
+            shader.uniforms.uReflectTexel = reflectUniforms.uReflectTexel;
+            shader.fragmentShader =
+                'uniform sampler2D uReflectMap;\nuniform vec2 uReflectRes;\nuniform vec2 uReflectTexel;\n' +
+                shader.fragmentShader.replace(
+                    '#include <opaque_fragment>',
+                    `vec2 refScreenUV = gl_FragCoord.xy / max(uReflectRes, vec2(1.0));
+                    vec2 refUV = vec2(refScreenUV.x, 1.0 - refScreenUV.y);
+                    vec2 texelStep = uReflectTexel * 1.4;
+                    vec3 reflSample = texture2D(uReflectMap, clamp(refUV, 0.002, 0.998)).rgb * 0.40;
+                    reflSample += texture2D(uReflectMap, clamp(refUV + vec2(texelStep.x, 0.0), 0.002, 0.998)).rgb * 0.15;
+                    reflSample += texture2D(uReflectMap, clamp(refUV - vec2(texelStep.x, 0.0), 0.002, 0.998)).rgb * 0.15;
+                    reflSample += texture2D(uReflectMap, clamp(refUV + vec2(0.0, texelStep.y), 0.002, 0.998)).rgb * 0.15;
+                    reflSample += texture2D(uReflectMap, clamp(refUV - vec2(0.0, texelStep.y), 0.002, 0.998)).rgb * 0.15;
+                    float ndv = clamp(dot(normalize(geometryNormal), normalize(geometryViewDir)), 0.0, 1.0);
+                    float fresnelMix = ${strength.toFixed(2)} + 0.30 * pow(1.0 - ndv, 2.6);
+                    outgoingLight += reflSample * fresnelMix;
+                    #include <opaque_fragment>`
+                );
+        };
+        mat.customProgramCacheKey = () => customProgramKey;
+    }
+
     const floorMat = new THREE.MeshStandardMaterial({
         map: createShowroomFloorTextures(),
-        color: 0x161a24,
-        metalness: 0.35,
-        roughness: 0.22,
+        color: 0x141822,
+        metalness: 0.38,
+        roughness: 0.18,
         envMapIntensity: 1.35
     });
+    applyGlossyFloorReflection(floorMat, 0.28, 'floor-reflect-v1');
 
     const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
@@ -280,6 +326,13 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         metalness: 0.72,
         roughness: 0.26
     });
+    const turntableMat = new THREE.MeshStandardMaterial({
+        color: 0x0f131b,
+        metalness: 0.78,
+        roughness: 0.14,
+        envMapIntensity: 1.45
+    });
+    applyGlossyFloorReflection(turntableMat, 0.34, 'turntable-reflect-v1');
     const softboxDiffuserMat = new THREE.MeshBasicMaterial({ color: 0xf6f9ff });
 
     const bayDecor = CAR_BAYS.map((bay) => {
@@ -287,8 +340,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         group.position.copy(bay.pos);
 
         const pRad = bay.plinthRadius || 3.05;
-        // Sleek brushed-graphite studio turntable plinth
-        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(pRad, pRad + 0.07, 0.04, 72), plinthMat);
+        // Sleek smoked-obsidian reflective studio turntable plinth
+        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(pRad, pRad + 0.07, 0.04, 72), turntableMat);
         plinth.position.y = 0.02;
         plinth.matrixAutoUpdate = false;
         plinth.updateMatrix();
@@ -367,7 +420,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         group.add(carHolder);
 
         scene.add(group);
-        return { group, carHolder, ringMat, poolMat, portalMat, lodMeshes: [], currentLod: -1 };
+        return { group, plinth, pool, contactShadow, carHolder, ringMat, poolMat, portalMat, lodMeshes: [], currentLod: -1 };
     });
 
     // Architectural Garage House Interior (Walls, Steel Columns, Roof Trusses & Overhead Light Strips)
@@ -669,7 +722,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         return new Promise(resolve => {
             loader.load(
                 bay.url,
-                gltf => {
+                async gltf => {
                     const model = gltf.scene;
 
                     // Compute initial bounds to normalize scale & orientation
@@ -724,8 +777,14 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
                     };
 
                     decor.lodMeshes.length = 0;
+                    const meshes = [];
                     model.traverse(child => {
-                        if (!child.isMesh) return;
+                        if (child.isMesh) meshes.push(child);
+                    });
+
+                    for (let mi = 0; mi < meshes.length; mi++) {
+                        const child = meshes[mi];
+                        let denseMesh = false;
 
                         if (child.geometry) {
                             if (!child.geometry.boundingSphere) {
@@ -739,6 +798,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
                             }
                             if (child.geometry.index) {
                                 const meshTris = child.geometry.index.count / 3;
+                                denseMesh = meshTris > 15000;
                                 const nearIndex = meshTris > 25000
                                     ? (buildLodIndexBuffer(child.geometry, 56) || child.geometry.index)
                                     : child.geometry.index;
@@ -759,7 +819,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
                         } else if (child.material) {
                             child.material = upgradeMat(child.material);
                         }
-                    });
+
+                        // Yield between heavy LOD meshes while the intro video is playing so frames never drop
+                        if (denseMesh && isIntroActive()) {
+                            await new Promise(r => setTimeout(r, 0));
+                        }
+                    }
                     decor.currentLod = bayIndex === 0 ? 1 : 0;
 
                     // Extract actual paint color from the GLB's materials/textures
@@ -799,12 +864,29 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         });
     }
 
-    // Load Bay 0 first so the hero appears right away, then stagger remaining bays cleanly
+    // Defer heavy GLB downloads until the intro video finishes buffering (so video gets 100% bandwidth)
+    function waitForIntroVideoBuffered() {
+        if (!document.documentElement.classList.contains('intro-active') || window.__INTRO_VIDEO_STATS__?.ready) {
+            return Promise.resolve();
+        }
+        return new Promise(resolve => {
+            const onReady = () => {
+                window.removeEventListener('intro-video-ready', onReady);
+                window.removeEventListener('intro-finished', onReady);
+                resolve();
+            };
+            window.addEventListener('intro-video-ready', onReady, { once: true });
+            window.addEventListener('intro-finished', onReady, { once: true });
+        });
+    }
+
+    // Load Bay 0 first so the hero appears right away, then stagger remaining bays gently
     (async function loadBaysSequentially() {
+        await waitForIntroVideoBuffered();
         for (let idx = 0; idx < CAR_BAYS.length; idx++) {
             await loadCarIntoBay(idx);
             if (idx < CAR_BAYS.length - 1) {
-                await new Promise(r => setTimeout(r, 40));
+                await new Promise(r => setTimeout(r, isIntroActive() ? 140 : 40));
             }
         }
         try {
@@ -818,7 +900,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     // =========================================================================
     const bayAudioTracks = CAR_BAYS.map((bay, idx) => {
         const audio = new Audio(bay.audioSrc);
-        audio.preload = 'auto';
+        audio.preload = document.documentElement.classList.contains('intro-active') ? 'none' : 'auto';
         audio.loop = false;
         audio.volume = 0;
         audio.playbackRate = bay.audioRate || 1.0;
@@ -845,10 +927,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     let fadeTimerId = null;
 
     function isIntroActive() {
-        return (
-            document.documentElement.classList.contains('intro-active') ||
-            Boolean(document.getElementById('intro-overlay'))
-        );
+        return document.documentElement.classList.contains('intro-active');
     }
 
     function stopAndResetAllTracks(exceptIdx) {
@@ -953,10 +1032,18 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         }
     }
 
+    const clock = new THREE.Clock();
+    let lastTime = performance.now();
+    let slowFrames = 0;
+    let dprReduced = false;
+
     ['pointerdown', 'click', 'touchstart', 'keydown', 'wheel'].forEach(evt => {
         window.addEventListener(evt, unlockAudio, { passive: true, once: true });
     });
     window.addEventListener('intro-finished', () => {
+        lastTime = performance.now();
+        slowFrames = 0;
+        bayAudioTracks.forEach(a => { a.preload = 'auto'; });
         unlockAudio();
         scheduleBayAudioForScroll();
     });
@@ -984,6 +1071,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
         camera.updateProjectionMatrix();
         renderer.setSize(window.innerWidth, window.innerHeight);
+        const dims = getReflectDims();
+        reflectRT.setSize(dims.w, dims.h);
+        reflectUniforms.uReflectTexel.value.set(1 / dims.w, 1 / dims.h);
     });
 
     // Live interpolated environment colors
@@ -1014,13 +1104,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         });
     };
 
-    const clock = new THREE.Clock();
-    let lastTime = performance.now();
-    let slowFrames = 0;
-    let dprReduced = false;
-
     function animate(now) {
         requestAnimationFrame(animate);
+        if (isIntroActive()) {
+            lastTime = now;
+            return;
+        }
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
         lastTime = now;
         const elapsed = clock.getElapsedTime();
@@ -1126,6 +1215,44 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         }
 
         dustPoints.rotation.y = elapsed * 0.015;
+
+        // Render glossy planar reflection pass (vehicles, wall frames & studio light bars) onto floor + plinths
+        renderer.getDrawingBufferSize(reflectDrawSize);
+        reflectUniforms.uReflectRes.value.copy(reflectDrawSize);
+
+        reflectCam.fov = camera.fov;
+        reflectCam.aspect = camera.aspect;
+        reflectCam.near = camera.near;
+        reflectCam.far = camera.far;
+        reflectCam.updateProjectionMatrix();
+        reflectCam.position.set(camera.position.x, 0.05 - camera.position.y, camera.position.z);
+        reflectCam.up.set(0, 1, 0);
+        reflectCam.lookAt(lookSmooth.x, 0.05 - lookSmooth.y, lookSmooth.z);
+
+        floorMesh.visible = false;
+        dustPoints.visible = false;
+        for (let i = 0; i < bayDecor.length; i++) {
+            const d = bayDecor[i];
+            d.plinth.visible = false;
+            d.pool.visible = false;
+            d.contactShadow.visible = false;
+            setBayLod(i, false);
+        }
+        renderer.setRenderTarget(reflectRT);
+        renderer.clear();
+        renderer.render(scene, reflectCam);
+        renderer.setRenderTarget(null);
+
+        floorMesh.visible = true;
+        dustPoints.visible = true;
+        for (let i = 0; i < bayDecor.length; i++) {
+            const d = bayDecor[i];
+            d.plinth.visible = true;
+            d.pool.visible = true;
+            d.contactShadow.visible = true;
+            setBayLod(i, i === nearestBay);
+        }
+
         renderer.render(scene, camera);
     }
 
