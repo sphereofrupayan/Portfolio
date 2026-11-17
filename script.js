@@ -203,7 +203,7 @@ function createVisibilityLoop(el, onFrame, onResume) {
         { name: 'EmailJS',    ring: 2, color: '#f97316', img: 'logos/emailjs.png' },
         { name: 'Canva',      ring: 2, color: '#f97316', img: 'logos/canva.png' },
         { name: 'Figma',      ring: 2, color: '#f97316', img: 'logos/figma.png' },
-        { name: 'VS Code',    ring: 2, color: '#f97316', img: 'logos/VSCode.png' },
+        { name: 'VS Code',    ring: 2, color: '#f97316', img: 'logos/vscode.png' },
         { name: 'GitHub',     ring: 2, color: '#f97316', img: 'logos/github.png' },
         { name: 'Postman',    ring: 2, color: '#f97316', img: 'logos/Postman.png' }
     ];
@@ -663,6 +663,7 @@ document.addEventListener("DOMContentLoaded", () => {
     nextBtn.addEventListener("click", () => showProfile(currentIndex + 1));
     dots.forEach((dot, i) => dot.addEventListener("click", () => showProfile(i)));
     carousel.addEventListener("keydown", event => {
+        if (event.target && event.target.closest(".leetcode-heatmap-host, .github-heatmap-host")) return;
         if (event.key === "ArrowLeft") {
             event.preventDefault();
             showProfile(currentIndex - 1);
@@ -674,6 +675,744 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     showProfile(currentIndex);
 });
+
+(function initLiveLeetCodeDashboard() {
+    const dashboard = document.querySelector(".leetcode-dashboard-card");
+    if (!dashboard) return;
+
+    const USERNAME = "rupayan18";
+    const BASE_URL = `https://leetcode-calander-svg.vercel.app/${USERNAME}`;
+    const ENDPOINTS = {
+        heatmap: BASE_URL,
+        stats: `${BASE_URL}/stats`,
+        problems: `${BASE_URL}/problems`
+    };
+    const FETCH_TIMEOUT_MS = 12000;
+    const AUTO_REFRESH_MS = 5 * 60 * 1000;
+
+    const statusPill = document.getElementById("leetcode-sync-status");
+    const statusText = statusPill ? statusPill.querySelector(".leetcode-status-text") : null;
+    const refreshBtn = document.getElementById("leetcode-refresh-btn");
+    const panels = Array.from(dashboard.querySelectorAll("[data-lc-slot]"));
+    const tooltipEl = dashboard.querySelector(".leetcode-heatmap-tooltip");
+    const heatmapStage = dashboard.querySelector(".leetcode-heatmap-stage");
+    const heatmapScroll = dashboard.querySelector(".leetcode-heatmap-scroll");
+
+    const slotState = {
+        stats: { status: "idle", controller: null },
+        problems: { status: "idle", controller: null },
+        heatmap: { status: "idle", controller: null }
+    };
+    let lastUpdatedAt = 0;
+
+    function setSyncStatus(mode, label) {
+        if (!statusPill || !statusText) return;
+        statusPill.classList.remove("is-loading", "is-live", "is-error");
+        statusPill.classList.add(mode);
+        statusText.textContent = label;
+    }
+
+    function updateGlobalSyncSummary() {
+        const states = Object.values(slotState).map(s => s.status);
+        const loading = states.some(s => s === "loading");
+        if (loading) {
+            setSyncStatus("is-loading", "Syncing live stats");
+            if (refreshBtn) refreshBtn.classList.add("is-spinning");
+            return;
+        }
+        if (refreshBtn) refreshBtn.classList.remove("is-spinning");
+
+        const liveCount = states.filter(s => s === "live").length;
+        if (liveCount === states.length) {
+            const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            setSyncStatus("is-live", `Live · ${timeStr}`);
+            lastUpdatedAt = Date.now();
+        } else if (liveCount > 0) {
+            setSyncStatus("is-live", "Partial live sync");
+            lastUpdatedAt = Date.now();
+        } else {
+            setSyncStatus("is-error", "Live API unavailable");
+        }
+    }
+
+    function sanitizeAndAdaptSvg(svgText, slot) {
+        const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+        if (doc.querySelector("parsererror")) {
+            throw new Error("Malformed SVG payload");
+        }
+
+        const root = doc.documentElement;
+        if (!root || root.tagName.toLowerCase() !== "svg") {
+            throw new Error("Unexpected response format");
+        }
+
+        const rawText = (root.textContent || "").trim();
+        if (rawText.includes("⚠ Error")) {
+            const cleanMsg = rawText.replace("⚠ Error", "").trim() || "LeetCode API error";
+            throw new Error(cleanMsg);
+        }
+
+        root.querySelectorAll("script, foreignObject, iframe, object, embed").forEach(el => el.remove());
+        root.querySelectorAll("*").forEach(el => {
+            Array.from(el.attributes).forEach(attr => {
+                const name = attr.name.toLowerCase();
+                const val = attr.value.trim().toLowerCase();
+                if (name.startsWith("on") || ((name === "href" || name === "xlink:href") && val.startsWith("javascript:"))) {
+                    el.removeAttribute(attr.name);
+                }
+            });
+        });
+
+        root.removeAttribute("width");
+        root.removeAttribute("height");
+
+        if (slot === "heatmap") {
+            // Strip embedded light-mode media query so portfolio dark palette always wins
+            root.querySelectorAll("style").forEach(styleEl => styleEl.remove());
+            root.querySelectorAll("rect.cursor-pointer").forEach(cell => {
+                const titleEl = cell.querySelector("title");
+                const tip = titleEl ? titleEl.textContent.trim() : "";
+                if (tip) {
+                    cell.setAttribute("data-tooltip", tip);
+                    cell.setAttribute("aria-label", tip);
+                    cell.setAttribute("tabindex", "0");
+                }
+                if (titleEl) titleEl.remove();
+            });
+        } else {
+            // Blend stats/problems SVGs seamlessly into the portfolio glass panel
+            const outerRect = Array.from(root.children).find(
+                el => el.tagName.toLowerCase() === "rect" &&
+                      el.getAttribute("width") === "380" &&
+                      el.getAttribute("height") === "100"
+            );
+            if (outerRect) {
+                outerRect.setAttribute("fill", "transparent");
+                outerRect.setAttribute("stroke", "none");
+            }
+        }
+
+        return document.importNode(root, true);
+    }
+
+    function showTooltipForCell(cell) {
+        if (!tooltipEl || !heatmapStage) return;
+        const raw = cell.getAttribute("data-tooltip");
+        if (!raw) return;
+
+        const match = raw.match(/^(\d+\s+submissions?)\s+on\s+(\d{4}-\d{2}-\d{2})$/i);
+        if (match) {
+            const countStrong = document.createElement("strong");
+            countStrong.textContent = match[1];
+            const dateObj = new Date(`${match[2]}T00:00:00Z`);
+            const formattedDate = Number.isNaN(dateObj.getTime())
+                ? match[2]
+                : dateObj.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+            const dateSpan = document.createElement("span");
+            dateSpan.textContent = ` · ${formattedDate}`;
+            tooltipEl.replaceChildren(countStrong, dateSpan);
+        } else {
+            tooltipEl.textContent = raw;
+        }
+
+        tooltipEl.hidden = false;
+        const cellRect = cell.getBoundingClientRect();
+        const stageRect = heatmapStage.getBoundingClientRect();
+        const rawLeft = cellRect.left - stageRect.left + cellRect.width / 2;
+        const halfWidth = (tooltipEl.offsetWidth || 130) / 2 + 8;
+        const clampedLeft = Math.max(halfWidth, Math.min(stageRect.width - halfWidth, rawLeft));
+        const top = Math.max(28, cellRect.top - stageRect.top);
+
+        tooltipEl.style.left = `${clampedLeft}px`;
+        tooltipEl.style.top = `${top}px`;
+    }
+
+    function hideTooltip() {
+        if (tooltipEl) tooltipEl.hidden = true;
+    }
+
+    if (heatmapStage) {
+        heatmapStage.addEventListener("mouseover", event => {
+            const cell = event.target.closest("rect.cursor-pointer");
+            if (cell) showTooltipForCell(cell);
+        });
+        heatmapStage.addEventListener("mouseout", event => {
+            if (event.target.closest("rect.cursor-pointer")) hideTooltip();
+        });
+        heatmapStage.addEventListener("focusin", event => {
+            const cell = event.target.closest("rect.cursor-pointer");
+            if (cell) showTooltipForCell(cell);
+        });
+        heatmapStage.addEventListener("focusout", event => {
+            if (event.target.closest("rect.cursor-pointer")) hideTooltip();
+        });
+    }
+    if (heatmapScroll) {
+        heatmapScroll.addEventListener("scroll", hideTooltip, { passive: true });
+    }
+
+    async function loadSlot(panel) {
+        const slot = panel.dataset.lcSlot;
+        const url = ENDPOINTS[slot];
+        if (!slot || !url) return;
+
+        const hostEl = panel.querySelector(".leetcode-svg-host");
+        const errorEl = panel.querySelector(".leetcode-error-state");
+        const errorMsgEl = panel.querySelector(".leetcode-error-msg");
+        if (!hostEl || !errorEl) return;
+
+        if (slotState[slot].controller) {
+            slotState[slot].controller.abort();
+        }
+        const controller = new AbortController();
+        slotState[slot].controller = controller;
+        slotState[slot].status = "loading";
+
+        panel.classList.add("is-loading");
+        panel.classList.remove("has-error");
+        errorEl.hidden = true;
+        updateGlobalSyncSummary();
+
+        const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+        try {
+            const response = await fetch(url, {
+                cache: "no-store",
+                signal: controller.signal
+            });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const svgText = await response.text();
+            const svgNode = sanitizeAndAdaptSvg(svgText, slot);
+
+            if (slotState[slot].controller !== controller) return;
+            hostEl.replaceChildren(svgNode);
+            panel.classList.remove("is-loading", "has-error");
+            slotState[slot].status = "live";
+        } catch (err) {
+            if (err && err.name === "AbortError" && slotState[slot].controller !== controller) {
+                return;
+            }
+            panel.classList.remove("is-loading");
+            panel.classList.add("has-error");
+            errorEl.hidden = false;
+            if (errorMsgEl) {
+                errorMsgEl.textContent = err && err.name === "AbortError"
+                    ? "Request timed out while fetching live LeetCode data."
+                    : "Unable to load live LeetCode data right now.";
+            }
+            slotState[slot].status = "error";
+        } finally {
+            clearTimeout(timeoutId);
+            if (slotState[slot].controller === controller) {
+                slotState[slot].controller = null;
+            }
+            updateGlobalSyncSummary();
+        }
+    }
+
+    function loadAllSlots() {
+        hideTooltip();
+        return Promise.allSettled(panels.map(panel => loadSlot(panel)));
+    }
+
+    panels.forEach(panel => {
+        const retryBtn = panel.querySelector("[data-lc-retry]");
+        if (retryBtn) {
+            retryBtn.addEventListener("click", () => loadSlot(panel));
+        }
+    });
+
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", () => loadAllSlots());
+    }
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && lastUpdatedAt && Date.now() - lastUpdatedAt > AUTO_REFRESH_MS) {
+            loadAllSlots();
+        }
+    });
+
+    loadAllSlots();
+})();
+
+(function initLiveGitHubDashboard() {
+    const section = document.getElementById("github");
+    if (!section) return;
+
+    const USERNAME = "sphereofrupayan";
+    const REPO_SLUG = `${USERNAME}/Portfolio`;
+    const CACHE_KEY = "gh_portfolio_activity_v1";
+    const CACHE_TTL_MS = 15 * 60 * 1000;
+    const FETCH_TIMEOUT_MS = 12000;
+
+    const CONTRIB_COLORS = [
+        "rgba(255, 255, 255, 0.08)",
+        "#0e4429",
+        "#006d32",
+        "#26a641",
+        "#39d353"
+    ];
+
+    const statusPill = document.getElementById("github-sync-status");
+    const statusText = statusPill ? statusPill.querySelector(".leetcode-status-text") : null;
+    const refreshBtn = document.getElementById("github-refresh-btn");
+
+    const heatmapPanel = document.getElementById("github-heatmap-panel");
+    const heatmapStage = document.getElementById("github-heatmap-stage");
+    const heatmapScroll = document.getElementById("github-heatmap-scroll");
+    const heatmapHost = document.getElementById("github-heatmap-host");
+    const heatmapTooltip = document.getElementById("github-heatmap-tooltip");
+    const heatmapError = document.getElementById("github-heatmap-error");
+    const heatmapRetryBtn = document.getElementById("github-heatmap-retry");
+    const contribSummaryEl = document.getElementById("github-contrib-summary");
+
+    const reposPanel = document.getElementById("github-repos-panel");
+    const reposGrid = document.getElementById("github-repos-grid");
+    const reposSummaryEl = document.getElementById("github-repos-summary");
+    const reposError = document.getElementById("github-repos-error");
+    const reposErrorMsg = document.getElementById("github-repos-error-msg");
+    const reposRetryBtn = document.getElementById("github-repos-retry");
+
+    let lastUpdatedAt = 0;
+    let snapshotPromise = null;
+
+    function setSyncStatus(mode, label) {
+        if (!statusPill || !statusText) return;
+        statusPill.classList.remove("is-loading", "is-live", "is-error");
+        statusPill.classList.add(mode);
+        statusText.textContent = label;
+    }
+
+    function readCache() {
+        try {
+            const raw = localStorage.getItem(CACHE_KEY);
+            if (!raw) return null;
+            return JSON.parse(raw);
+        } catch {
+            return null;
+        }
+    }
+
+    function writeCache(patch) {
+        try {
+            const existing = readCache() || {};
+            localStorage.setItem(CACHE_KEY, JSON.stringify({
+                ...existing,
+                ...patch
+            }));
+        } catch {
+            // Ignore storage quota / privacy mode errors
+        }
+    }
+
+    async function fetchJsonWithTimeout(url, options = {}) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+        try {
+            const res = await fetch(url, {
+                ...options,
+                signal: controller.signal
+            });
+            if (!res.ok) {
+                const err = new Error(`HTTP ${res.status}`);
+                err.status = res.status;
+                throw err;
+            }
+            return await res.json();
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    async function loadCommittedSnapshot(forceRefresh = false) {
+        if (snapshotPromise && !forceRefresh) return snapshotPromise;
+        const cacheOpt = forceRefresh ? "no-store" : "default";
+        const urls = [
+            "assets/github/activity.json",
+            `https://raw.githubusercontent.com/${REPO_SLUG}/main/assets/github/activity.json`
+        ];
+        snapshotPromise = (async () => {
+            for (const url of urls) {
+                try {
+                    return await fetchJsonWithTimeout(url, { cache: cacheOpt });
+                } catch {
+                    // Try next fallback URL
+                }
+            }
+            return null;
+        })();
+        const result = await snapshotPromise;
+        if (!result) snapshotPromise = null;
+        return result;
+    }
+
+    /* ── Interactive GitHub Contribution Heatmap ── */
+    function computeCalendarStats(days) {
+        let activeDays = 0;
+        let longestStreak = 0;
+        let run = 0;
+
+        for (const day of days) {
+            if (day.count > 0) {
+                activeDays++;
+                run++;
+                if (run > longestStreak) longestStreak = run;
+            } else {
+                run = 0;
+            }
+        }
+        return { activeDays, longestStreak };
+    }
+
+    function renderContributionHeatmap(contribData) {
+        if (!heatmapPanel || !heatmapHost) return;
+        const rawDays = Array.isArray(contribData?.contributions) ? contribData.contributions : [];
+        if (!rawDays.length) {
+            throw new Error("No contribution days available");
+        }
+
+        const days = [...rawDays].sort((a, b) => a.date.localeCompare(b.date));
+        const total = contribData?.total?.lastYear ?? days.reduce((sum, d) => sum + (d.count || 0), 0);
+        const { activeDays, longestStreak } = computeCalendarStats(days);
+
+        if (contribSummaryEl) {
+            contribSummaryEl.textContent = `${total.toLocaleString()} contributions · ${activeDays} active days · ${longestStreak}-day max streak`;
+        }
+
+        const firstDate = new Date(`${days[0].date}T00:00:00Z`);
+        const leadingPad = Number.isNaN(firstDate.getTime()) ? 0 : firstDate.getUTCDay();
+        const padded = [...Array(leadingPad).fill(null), ...days];
+        const weeks = [];
+        for (let i = 0; i < padded.length; i += 7) {
+            weeks.push(padded.slice(i, i + 7));
+        }
+
+        const svgNS = "http://www.w3.org/2000/svg";
+        const cellSize = 10.5;
+        const cellGap = 3;
+        const step = cellSize + cellGap;
+        const leftOffset = 28;
+        const topOffset = 18;
+        const width = leftOffset + weeks.length * step + 2;
+        const height = topOffset + 7 * step + 2;
+
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", `GitHub contribution heatmap: ${total} contributions in the past year`);
+
+        const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let lastMonth = -1;
+        let lastLabelX = -40;
+
+        weeks.forEach((week, wIdx) => {
+            const firstReal = week.find(Boolean);
+            if (firstReal) {
+                const d = new Date(`${firstReal.date}T00:00:00Z`);
+                const m = d.getUTCMonth();
+                const x = leftOffset + wIdx * step;
+                if (m !== lastMonth && x - lastLabelX >= 26) {
+                    const label = document.createElementNS(svgNS, "text");
+                    label.setAttribute("x", String(x));
+                    label.setAttribute("y", "11");
+                    label.setAttribute("fill", "#94a3b8");
+                    label.setAttribute("font-size", "9.5");
+                    label.setAttribute("font-family", "Poppins, sans-serif");
+                    label.textContent = MONTH_NAMES[m];
+                    svg.appendChild(label);
+                    lastMonth = m;
+                    lastLabelX = x;
+                }
+            }
+        });
+
+        [
+            { row: 1, text: "Mon" },
+            { row: 3, text: "Wed" },
+            { row: 5, text: "Fri" }
+        ].forEach(({ row, text }) => {
+            const label = document.createElementNS(svgNS, "text");
+            label.setAttribute("x", "0");
+            label.setAttribute("y", String(topOffset + row * step + 8.5));
+            label.setAttribute("fill", "#64748b");
+            label.setAttribute("font-size", "9");
+            label.setAttribute("font-family", "Poppins, sans-serif");
+            label.textContent = text;
+            svg.appendChild(label);
+        });
+
+        weeks.forEach((week, wIdx) => {
+            week.forEach((day, dIdx) => {
+                if (!day) return;
+                const count = Number(day.count) || 0;
+                const level = Math.max(0, Math.min(4, Number(day.level) || 0));
+                const rect = document.createElementNS(svgNS, "rect");
+                rect.setAttribute("x", String(leftOffset + wIdx * step));
+                rect.setAttribute("y", String(topOffset + dIdx * step));
+                rect.setAttribute("width", String(cellSize));
+                rect.setAttribute("height", String(cellSize));
+                rect.setAttribute("rx", "2.2");
+                rect.setAttribute("ry", "2.2");
+                rect.setAttribute("fill", CONTRIB_COLORS[level]);
+                rect.setAttribute("class", "gh-contrib-cell");
+                rect.setAttribute("data-date", day.date);
+                rect.setAttribute("data-count", String(count));
+                rect.setAttribute("tabindex", "0");
+                rect.setAttribute(
+                    "aria-label",
+                    `${count} contribution${count === 1 ? "" : "s"} on ${day.date}`
+                );
+                svg.appendChild(rect);
+            });
+        });
+
+        heatmapHost.replaceChildren(svg);
+        heatmapPanel.classList.remove("is-loading", "has-error");
+        if (heatmapError) heatmapError.hidden = true;
+    }
+
+    function showGitHubTooltip(cell) {
+        if (!heatmapTooltip || !heatmapStage) return;
+        const dateStr = cell.getAttribute("data-date");
+        const count = Number(cell.getAttribute("data-count") || 0);
+        if (!dateStr) return;
+
+        const dateObj = new Date(`${dateStr}T00:00:00Z`);
+        const formattedDate = Number.isNaN(dateObj.getTime())
+            ? dateStr
+            : dateObj.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+        const countStrong = document.createElement("strong");
+        countStrong.textContent = count === 0 ? "No contributions" : `${count} contribution${count === 1 ? "" : "s"}`;
+        const dateSpan = document.createElement("span");
+        dateSpan.textContent = ` · ${formattedDate}`;
+        heatmapTooltip.replaceChildren(countStrong, dateSpan);
+        heatmapTooltip.hidden = false;
+
+        const cellRect = cell.getBoundingClientRect();
+        const stageRect = heatmapStage.getBoundingClientRect();
+        const rawLeft = cellRect.left - stageRect.left + cellRect.width / 2;
+        const halfW = (heatmapTooltip.offsetWidth || 140) / 2 + 8;
+        const clampedLeft = Math.max(halfW, Math.min(stageRect.width - halfW, rawLeft));
+        const top = Math.max(28, cellRect.top - stageRect.top);
+
+        heatmapTooltip.style.left = `${clampedLeft}px`;
+        heatmapTooltip.style.top = `${top}px`;
+    }
+
+    function hideGitHubTooltip() {
+        if (heatmapTooltip) heatmapTooltip.hidden = true;
+    }
+
+    if (heatmapStage) {
+        heatmapStage.addEventListener("mouseover", event => {
+            const cell = event.target.closest(".gh-contrib-cell");
+            if (cell) showGitHubTooltip(cell);
+        });
+        heatmapStage.addEventListener("mouseout", event => {
+            if (event.target.closest(".gh-contrib-cell")) hideGitHubTooltip();
+        });
+        heatmapStage.addEventListener("focusin", event => {
+            const cell = event.target.closest(".gh-contrib-cell");
+            if (cell) showGitHubTooltip(cell);
+        });
+        heatmapStage.addEventListener("focusout", event => {
+            if (event.target.closest(".gh-contrib-cell")) hideGitHubTooltip();
+        });
+    }
+    if (heatmapScroll) {
+        heatmapScroll.addEventListener("scroll", hideGitHubTooltip, { passive: true });
+    }
+
+    /* ── Minimal Public Repositories Renderer ── */
+    function renderRepositories(repos) {
+        if (!reposPanel || !reposGrid) return;
+        const owned = (repos || []).filter(r => !r.fork && !r.archived);
+        const list = owned.length ? [...owned] : [...(repos || [])];
+
+        list.sort((a, b) => {
+            return new Date(b.pushed_at || b.updated_at || 0).getTime() - new Date(a.pushed_at || a.updated_at || 0).getTime();
+        });
+
+        const visibleRepos = list.slice(0, 9);
+        if (!visibleRepos.length) {
+            throw new Error("No public repositories found");
+        }
+
+        const cards = visibleRepos.map((repo, idx) => {
+            const card = document.createElement("a");
+            card.className = "github-repo-card";
+            card.href = repo.html_url || `https://github.com/${USERNAME}/${repo.name}`;
+            card.target = "_blank";
+            card.rel = "noopener noreferrer";
+            card.style.animationDelay = `${idx * 40}ms`;
+
+            const nameWrap = document.createElement("div");
+            nameWrap.className = "github-repo-name-wrap";
+
+            const svgNS = "http://www.w3.org/2000/svg";
+            const repoIcon = document.createElementNS(svgNS, "svg");
+            repoIcon.setAttribute("viewBox", "0 0 16 16");
+            repoIcon.setAttribute("width", "14");
+            repoIcon.setAttribute("height", "14");
+            repoIcon.setAttribute("fill", "currentColor");
+            repoIcon.setAttribute("class", "github-repo-icon");
+            repoIcon.setAttribute("aria-hidden", "true");
+            const path = document.createElementNS(svgNS, "path");
+            path.setAttribute("d", "M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.087a.249.249 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z");
+            repoIcon.appendChild(path);
+
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "github-repo-name";
+            nameSpan.textContent = repo.name;
+            nameWrap.append(repoIcon, nameSpan);
+
+            const arrow = document.createElement("span");
+            arrow.className = "github-repo-arrow";
+            arrow.setAttribute("aria-hidden", "true");
+            arrow.textContent = "↗";
+
+            card.append(nameWrap, arrow);
+            return card;
+        });
+
+        reposGrid.replaceChildren(...cards);
+        reposPanel.classList.remove("is-loading", "has-error");
+        if (reposError) reposError.hidden = true;
+        if (reposSummaryEl) {
+            reposSummaryEl.textContent = `${visibleRepos.length} of ${list.length} public`;
+        }
+    }
+
+    async function loadHeatmapData(forceRefresh = false) {
+        if (!heatmapPanel) return false;
+        heatmapPanel.classList.add("is-loading");
+        heatmapPanel.classList.remove("has-error");
+        if (heatmapError) heatmapError.hidden = true;
+
+        const cached = !forceRefresh ? readCache() : null;
+        if (cached?.contributions && cached.contributionsAt && Date.now() - cached.contributionsAt < CACHE_TTL_MS) {
+            renderContributionHeatmap(cached.contributions);
+            return true;
+        }
+
+        try {
+            const live = await fetchJsonWithTimeout(
+                `https://github-contributions-api.jogruber.de/v4/${USERNAME}?y=last`,
+                { cache: forceRefresh ? "no-store" : "default" }
+            );
+            writeCache({ contributions: live, contributionsAt: Date.now() });
+            renderContributionHeatmap(live);
+            return true;
+        } catch {
+            const snapshot = await loadCommittedSnapshot(forceRefresh);
+            if (snapshot?.contributions) {
+                renderContributionHeatmap(snapshot.contributions);
+                return true;
+            }
+            if (cached?.contributions) {
+                renderContributionHeatmap(cached.contributions);
+                return true;
+            }
+            heatmapPanel.classList.remove("is-loading");
+            heatmapPanel.classList.add("has-error");
+            if (heatmapError) heatmapError.hidden = false;
+            return false;
+        }
+    }
+
+    async function loadRepos(forceRefresh = false) {
+        if (!reposPanel) return false;
+        reposPanel.classList.add("is-loading");
+        reposPanel.classList.remove("has-error");
+        if (reposError) reposError.hidden = true;
+
+        const cached = !forceRefresh ? readCache() : null;
+        if (Array.isArray(cached?.repos) && cached.reposAt && Date.now() - cached.reposAt < CACHE_TTL_MS) {
+            renderRepositories(cached.repos);
+            return true;
+        }
+
+        try {
+            const reposRes = await fetchJsonWithTimeout(
+                `https://api.github.com/users/${USERNAME}/repos?per_page=100&type=owner&sort=updated`,
+                {
+                    headers: { Accept: "application/vnd.github+json" },
+                    cache: forceRefresh ? "no-store" : "default"
+                }
+            );
+            const repos = Array.isArray(reposRes) ? reposRes : [];
+            writeCache({ repos, reposAt: Date.now() });
+            renderRepositories(repos);
+            return true;
+        } catch (err) {
+            const snapshot = await loadCommittedSnapshot(forceRefresh);
+            if (Array.isArray(snapshot?.repos)) {
+                renderRepositories(snapshot.repos);
+                return true;
+            }
+            if (Array.isArray(cached?.repos)) {
+                renderRepositories(cached.repos);
+                return true;
+            }
+
+            reposPanel.classList.remove("is-loading");
+            reposPanel.classList.add("has-error");
+            if (reposError) reposError.hidden = false;
+            if (reposErrorMsg) {
+                reposErrorMsg.textContent = err && err.status === 403
+                    ? "GitHub API rate limit reached temporarily. Please try again shortly."
+                    : "Unable to load public repositories right now.";
+            }
+            return false;
+        }
+    }
+
+    async function loadAllGitHubData(forceRefresh = false) {
+        setSyncStatus("is-loading", "Syncing GitHub data");
+        if (refreshBtn) refreshBtn.classList.add("is-spinning");
+        hideGitHubTooltip();
+        if (forceRefresh) snapshotPromise = null;
+
+        const [heatmapOk, reposOk] = await Promise.all([
+            loadHeatmapData(forceRefresh),
+            loadRepos(forceRefresh)
+        ]);
+
+        if (refreshBtn) refreshBtn.classList.remove("is-spinning");
+
+        if (heatmapOk && reposOk) {
+            const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            setSyncStatus("is-live", `Live · ${timeStr}`);
+            lastUpdatedAt = Date.now();
+        } else if (heatmapOk || reposOk) {
+            setSyncStatus("is-live", "Partial live sync");
+            lastUpdatedAt = Date.now();
+        } else {
+            setSyncStatus("is-error", "GitHub API unavailable");
+        }
+    }
+
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", () => loadAllGitHubData(true));
+    }
+    if (heatmapRetryBtn) {
+        heatmapRetryBtn.addEventListener("click", () => loadHeatmapData(true));
+    }
+    if (reposRetryBtn) {
+        reposRetryBtn.addEventListener("click", () => loadRepos(true));
+    }
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && lastUpdatedAt && Date.now() - lastUpdatedAt > CACHE_TTL_MS) {
+            loadAllGitHubData(false);
+        }
+    });
+
+    loadAllGitHubData(false);
+})();
 
 (function () {
     const canvas = document.getElementById('bubble-canvas');
@@ -1670,16 +2409,6 @@ class CardAurora {
             ctx.fill();
         });
 
-
-        ctx.globalAlpha = 0.035;
-        for (let i = 0; i < 60; i++) {
-            const x = Math.random() * this.W;
-            const y = Math.random() * this.H;
-            ctx.fillStyle = '#fff';
-            ctx.fillRect(x, y, 1, 1);
-        }
-        ctx.globalAlpha = 1;
-
         this.t++;
     }
 
@@ -1904,6 +2633,10 @@ class CardAurora {
     });
 
     window.addEventListener('resize', resize);
+    if (typeof ResizeObserver !== 'undefined' && wrapper) {
+        const ro = new ResizeObserver(() => resize());
+        ro.observe(wrapper);
+    }
     resize();
     createVisibilityLoop(wrapper || canvas, frame).start();
 })();
@@ -1911,22 +2644,35 @@ class CardAurora {
 (function () {
     const canvas = document.getElementById('internship-canvas');
     const section = document.getElementById('internship');
-    if (!canvas || !section) return;
+    const card = section ? section.querySelector('.internship-card') : null;
+    if (!canvas || !section || !card) return;
 
     const ctx = canvas.getContext('2d');
-    const isMobile = window.innerWidth < 600;
-    let W, H, dpr, particles = [];
-    let rafId = null;
-    let start = null;
-    let hasPlayed = false;
-    let fontReady = false;
-    let pendingPlay = false;
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let W = 0, H = 0, dpr = 1;
+    let simTime = 0;
+    let lastTs = 0;
+
+    // Smooth cursor state inside the Experience/Internship card
+    const ptr = { tx: 0.5, ty: 0.5, x: 0.5, y: 0.5, active: 0, tActive: 0 };
+
+    const orbs = [
+        { bx: 0.22, by: 0.28, rx: 0.16, ry: 0.14, sx: 0.34, sy: 0.26, rad: 0.62, color: 'rgba(29, 169, 192, 0.24)' },
+        { bx: 0.78, by: 0.70, rx: 0.18, ry: 0.15, sx: 0.28, sy: 0.36, rad: 0.58, color: 'rgba(127, 92, 255, 0.22)' },
+        { bx: 0.52, by: 0.48, rx: 0.20, ry: 0.12, sx: 0.22, sy: 0.31, rad: 0.52, color: 'rgba(126, 232, 245, 0.14)' }
+    ];
+
+    const ribbons = [
+        { yFrac: 0.34, amp: 24, freq: 0.0085, speed: 0.85, phase: 0.0, width: 1.8, color: 'rgba(126, 232, 245, 0.28)', fill: 'rgba(29, 169, 192, 0.05)' },
+        { yFrac: 0.52, amp: 30, freq: 0.0068, speed: -0.68, phase: 1.8, width: 1.5, color: 'rgba(167, 139, 250, 0.26)', fill: 'rgba(127, 92, 255, 0.05)' },
+        { yFrac: 0.68, amp: 20, freq: 0.0105, speed: 1.05, phase: 3.4, width: 1.3, color: 'rgba(0, 229, 255, 0.20)', fill: 'rgba(0, 229, 255, 0.035)' }
+    ];
 
     function resize() {
         const rect = section.getBoundingClientRect();
-        W = rect.width;
-        H = rect.height;
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.max(1, rect.width);
+        H = Math.max(1, rect.height);
+        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         canvas.width = Math.round(W * dpr);
         canvas.height = Math.round(H * dpr);
         canvas.style.width = W + 'px';
@@ -1934,173 +2680,128 @@ class CardAurora {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
+    function drawFluid(ts) {
+        if (!lastTs) lastTs = ts;
+        const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) * 0.001));
+        lastTs = ts;
+        if (!reducedMotion) simTime += dt;
 
-    function getTextPoints(text, gap) {
-        const off = document.createElement('canvas');
-        off.width = Math.max(1, Math.round(W));
-        off.height = Math.max(1, Math.round(H));
-        const octx = off.getContext('2d');
+        const damp = 1 - Math.exp(-dt * 5.5);
+        ptr.x += (ptr.tx - ptr.x) * damp;
+        ptr.y += (ptr.ty - ptr.y) * damp;
+        ptr.active += (ptr.tActive - ptr.active) * damp;
 
-        let fontSize = Math.min(W / 5.5, H * 0.55);
-        const maxWidth = W * 0.92;
+        ctx.clearRect(0, 0, W, H);
 
-        for (let i = 0; i < 20; i++) {
-            octx.font = `700 ${fontSize}px Orbitron, sans-serif`;
-            const w = octx.measureText(text).width;
-            if (w <= maxWidth || fontSize < 10) break;
-            fontSize *= (maxWidth / w) * 0.98;
+        // Soft drifting volumetric aurora mesh
+        const maxDim = Math.max(W, H);
+        ctx.globalCompositeOperation = 'screen';
+        for (let i = 0; i < orbs.length; i++) {
+            const o = orbs[i];
+            const ox = (o.bx + Math.sin(simTime * o.sx + i * 1.4) * o.rx + (ptr.x - 0.5) * 0.14 * ptr.active) * W;
+            const oy = (o.by + Math.cos(simTime * o.sy + i * 2.1) * o.ry + (ptr.y - 0.5) * 0.14 * ptr.active) * H;
+            const r = o.rad * maxDim;
+            const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, r);
+            g.addColorStop(0, o.color);
+            g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(ox, oy, r, 0, Math.PI * 2);
+            ctx.fill();
         }
 
-        octx.clearRect(0, 0, off.width, off.height);
-        octx.fillStyle = '#fff';
-        octx.font = `700 ${fontSize}px Orbitron, sans-serif`;
-        octx.textAlign = 'center';
-        octx.textBaseline = 'middle';
-        octx.fillText(text, off.width / 2, off.height / 2);
+        // Interactive cursor luminous aura
+        if (ptr.active > 0.01) {
+            const cx = ptr.x * W;
+            const cy = ptr.y * H;
+            const cr = maxDim * 0.36;
+            const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr);
+            cg.addColorStop(0, `rgba(126, 232, 245, ${(0.18 * ptr.active).toFixed(3)})`);
+            cg.addColorStop(0.5, `rgba(127, 92, 255, ${(0.08 * ptr.active).toFixed(3)})`);
+            cg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = cg;
+            ctx.beginPath();
+            ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+            ctx.fill();
+        }
 
-        const data = octx.getImageData(0, 0, off.width, off.height).data;
-        const points = [];
-        for (let y = 0; y < off.height; y += gap) {
-            for (let x = 0; x < off.width; x += gap) {
-                if (data[(y * off.width + x) * 4 + 3] > 128) points.push({ x, y });
+        // Flowing silk wave ribbons (smooth continuous strokes, zero dots)
+        const px = ptr.x * W;
+        const py = ptr.y * H;
+        const step = Math.max(10, Math.round(W / 44));
+        for (let r = 0; r < ribbons.length; r++) {
+            const rb = ribbons[r];
+            const baseY = rb.yFrac * H;
+            const pts = [];
+            for (let x = -step; x <= W + step; x += step) {
+                const wave1 = Math.sin(x * rb.freq + simTime * rb.speed + rb.phase) * rb.amp;
+                const wave2 = Math.cos(x * rb.freq * 0.55 - simTime * rb.speed * 0.6 + r) * (rb.amp * 0.45);
+                let cursorBend = 0;
+                if (ptr.active > 0.01) {
+                    const dx = x - px;
+                    const dy = baseY - py;
+                    const dist = Math.hypot(dx, dy);
+                    const influence = Math.exp(-(dist * dist) / (2 * 140 * 140));
+                    cursorBend = Math.sign(dy || 1) * influence * 26 * ptr.active;
+                }
+                pts.push({ x, y: baseY + wave1 + wave2 + cursorBend });
             }
+
+            // Translucent ribbon wash underneath curve
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length - 1; i++) {
+                const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+                const my = (pts[i].y + pts[i + 1].y) * 0.5;
+                ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+            }
+            ctx.lineTo(W + step, H);
+            ctx.lineTo(-step, H);
+            ctx.closePath();
+            ctx.fillStyle = rb.fill;
+            ctx.fill();
+
+            // Luminous silk edge highlight
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length - 1; i++) {
+                const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+                const my = (pts[i].y + pts[i + 1].y) * 0.5;
+                ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+            }
+            ctx.lineWidth = rb.width;
+            ctx.strokeStyle = rb.color;
+            ctx.stroke();
         }
-        return points;
+        ctx.globalCompositeOperation = 'source-over';
     }
 
-    const FORM_MS        = 1000;
-    const BASE_DELAY     = 30;
-    const DIST_FACTOR    = isMobile ? 0.35 : 0.45;
-    const MAX_RAND_DELAY = isMobile ? 80 : 130;
-
-    function initParticles() {
-        const gap = isMobile ? 4 : 3;
-        const points = getTextPoints('EXPERIENCE', gap);
-
-        const cx = W / 2, cy = H / 2;
-        particles = points.map(p => {
-            const angle = Math.random() * Math.PI * 2;
-            const dist  = Math.max(W, H) * (0.4 + Math.random() * 0.3);
-            const distFromCenter = Math.hypot(p.x - cx, p.y - cy);
-            return {
-                x: cx + Math.cos(angle) * dist,
-                y: cy + Math.sin(angle) * dist,
-                tx: p.x, ty: p.y,
-                r: Math.random() * 1.2 + 0.9,
-                delay: BASE_DELAY + distFromCenter * DIST_FACTOR + Math.random() * MAX_RAND_DELAY
-            };
-        });
-    }
-
-    function easeOutQuint(t) { return 1 - Math.pow(1 - t, 5); }
-
-    function drawParticleAt(x, y, r, glow) {
-        ctx.beginPath();
-        ctx.arc(x, y, r * 1.8, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(29,169,192,${glow * 0.22})`;
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(230,245,255,${glow})`;
-        ctx.fill();
-    }
-
-    function drawStatic() {
-        ctx.clearRect(0, 0, W, H);
-        particles.forEach(p => drawParticleAt(p.tx, p.ty, p.r, 1));
-    }
-
-    function animate(ts) {
-        if (!start) start = ts;
-        const elapsed = ts - start;
-        ctx.clearRect(0, 0, W, H);
-
-        let allDone = true;
-        particles.forEach(p => {
-            const localT = (elapsed - p.delay) / FORM_MS;
-            const t = Math.max(0, Math.min(1, localT));
-            if (t < 1) allDone = false;
-            const eased = easeOutQuint(t);
-            const x = p.x + (p.tx - p.x) * eased;
-            const y = p.y + (p.ty - p.y) * eased;
-            const glow = 0.4 + eased * 0.6;
-            drawParticleAt(x, y, p.r, glow);
-        });
-
-        if (!allDone) {
-            rafId = requestAnimationFrame(animate);
-        } else {
-            rafId = null;
-            hasPlayed = true;
-        }
-    }
-
-    function playIntro() {
-        if (hasPlayed || rafId) return;
-        resize();
-        initParticles();
-        if (!particles.length) return;
-        start = null;
-        rafId = requestAnimationFrame(animate);
-    }
-
-    function tryPlay() {
-        if (fontReady) playIntro();
-        else pendingPlay = true;
-    }
-
-    function isInView() {
+    section.addEventListener('pointermove', e => {
         const rect = section.getBoundingClientRect();
-        return rect.top < window.innerHeight * 0.9 && rect.bottom > window.innerHeight * 0.1;
-    }
+        ptr.tx = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        ptr.ty = Math.min(1, Math.max(0, (e.clientY - rect.top) / Math.max(1, rect.height)));
+        ptr.tActive = 1;
+    }, { passive: true });
 
-    if (document.fonts && document.fonts.ready) {
-        document.fonts.load('700 100px Orbitron').then(() => {
-            fontReady = true;
-            if (pendingPlay) playIntro();
-        }).catch(() => {
-            fontReady = true;
-            if (pendingPlay) playIntro();
-        });
-        setTimeout(() => {
-            if (!fontReady) { fontReady = true; if (pendingPlay) playIntro(); }
-        }, 800);
-    } else {
-        fontReady = true;
-    }
-
-    window.addEventListener('resize', () => {
-        if (hasPlayed) {
-            resize();
-            initParticles();
-            drawStatic();
-        } else if (rafId) {
-            resize();
-        }
+    section.addEventListener('pointerleave', () => {
+        ptr.tActive = 0;
+        ptr.tx = 0.5;
+        ptr.ty = 0.5;
     });
 
-    
-    let ticking = false;
-    function onScroll() {
-        if (ticking) return;
-        ticking = true;
-        requestAnimationFrame(() => {
-            if (!hasPlayed && isInView()) tryPlay();
-            ticking = false;
-        });
+    window.addEventListener('resize', resize);
+    if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(resize).observe(section);
     }
-    window.addEventListener('scroll', onScroll, { passive: true });
 
-    const io = new IntersectionObserver((entries) => {
-        entries.forEach(entry => {
-            if (entry.isIntersecting) tryPlay();
-        });
-    }, { threshold: 0.05 });
-    io.observe(section);
-
-    
-    onScroll();
+    resize();
+    if (reducedMotion) {
+        drawFluid(performance.now());
+    } else {
+        const loop = createVisibilityLoop(section, drawFluid, () => { lastTs = performance.now(); });
+        loop.start();
+        window.addEventListener('pagehide', () => loop.stop(), { once: true });
+    }
 })();
 (function initPortfolioCube(){
     const section = document.getElementById('portfolio-cube-section');
@@ -2794,5 +3495,691 @@ in the navigation bar.`;
     close.addEventListener('click', () => lightbox.close());
     lightbox.addEventListener('click', event => {
         if (event.target === lightbox) lightbox.close();
+    });
+})();
+
+/* =========================================================================
+   Agentic Interactive Motion, Spring Cursor, Spotlight, Magnetic & Tilt UI
+   ========================================================================= */
+(function initAgenticMotionSystem() {
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const finePointer = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+    const diag = {
+        cursorEnabled: false,
+        cursorState: 'idle',
+        scrollProgress: 0,
+        spotlightCards: 0,
+        magneticTargets: 0,
+        tiltCards: 0,
+        swarmAgents: 0,
+        blueprintCards: 0
+    };
+    window.__AGENTIC_UI__ = diag;
+
+    const userPointer = { x: -999, y: -999, active: false };
+    if (!reducedMotion && finePointer) {
+        window.addEventListener('pointermove', e => {
+            userPointer.x = e.clientX;
+            userPointer.y = e.clientY;
+            userPointer.active = true;
+        }, { passive: true });
+        document.addEventListener('pointerleave', () => {
+            userPointer.active = false;
+        });
+    }
+
+    // 1. Top Luminous Scroll Progress Hairline
+    const progressBar = document.createElement('div');
+    progressBar.id = 'agentic-scroll-progress';
+    progressBar.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(progressBar);
+
+    let targetScrollProg = 0;
+    let smoothScrollProg = 0;
+    let progRaf = 0;
+
+    function updateProgressTarget() {
+        const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        targetScrollProg = Math.min(1, Math.max(0, window.scrollY / max));
+        if (!progRaf) progRaf = requestAnimationFrame(tickProgress);
+    }
+
+    function tickProgress() {
+        if (reducedMotion) {
+            smoothScrollProg = targetScrollProg;
+        } else {
+            smoothScrollProg += (targetScrollProg - smoothScrollProg) * 0.22;
+        }
+        progressBar.style.transform = `scaleX(${smoothScrollProg.toFixed(4)})`;
+        diag.scrollProgress = Number(smoothScrollProg.toFixed(3));
+        if (!reducedMotion && Math.abs(targetScrollProg - smoothScrollProg) > 0.0004) {
+            progRaf = requestAnimationFrame(tickProgress);
+        } else {
+            smoothScrollProg = targetScrollProg;
+            progressBar.style.transform = `scaleX(${smoothScrollProg.toFixed(4)})`;
+            progRaf = 0;
+        }
+    }
+
+    window.addEventListener('scroll', updateProgressTarget, { passive: true });
+    window.addEventListener('resize', updateProgressTarget, { passive: true });
+    updateProgressTarget();
+
+    // 2. Smooth Stat Counter Animation on #experience (.resume-stat .stat-number)
+    if (!reducedMotion) {
+        const statEls = document.querySelectorAll('.resume-stat .stat-number');
+        const statObserver = new IntersectionObserver(entries => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                const el = entry.target;
+                if (el.dataset.counted) return;
+                el.dataset.counted = '1';
+                const raw = (el.textContent || '').trim();
+                const match = raw.match(/^(\d+)(.*)$/);
+                if (!match) return;
+                const targetVal = parseInt(match[1], 10);
+                const suffix = match[2] || '';
+                const start = performance.now();
+                const dur = 850;
+                function step(now) {
+                    const t = Math.min(1, (now - start) / dur);
+                    const eased = 1 - Math.pow(1 - t, 3);
+                    el.textContent = Math.max(1, Math.round(targetVal * eased)) + suffix;
+                    if (t < 1) requestAnimationFrame(step);
+                    else el.textContent = raw;
+                }
+                requestAnimationFrame(step);
+                statObserver.unobserve(el);
+            });
+        }, { threshold: 0.45 });
+        statEls.forEach(el => statObserver.observe(el));
+    }
+
+    // 2B. Blueprint Corner Selection Frames & Reveal Assembly Flash
+    const BLUEPRINT_SEL = '.resume-card, .internship-card, .offer-letter-card, .college, .school, .leetcode-dashboard-card, .github-dashboard-card, .hackathon-card';
+    const blueprintEls = [];
+    const bpFocusTimers = new WeakMap();
+
+    function attachBlueprint(el) {
+        if (!el || el.classList.contains('agentic-blueprint-host')) return;
+        el.classList.add('agentic-blueprint-host');
+        if (!el.querySelector(':scope > .agentic-blueprint')) {
+            const frame = document.createElement('span');
+            frame.className = 'agentic-blueprint';
+            frame.setAttribute('aria-hidden', 'true');
+            frame.innerHTML = '<i></i><i></i><i></i><i></i>';
+            el.appendChild(frame);
+        }
+        blueprintEls.push(el);
+        diag.blueprintCards++;
+    }
+
+    document.querySelectorAll(BLUEPRINT_SEL).forEach(attachBlueprint);
+
+    if (!reducedMotion && blueprintEls.length) {
+        const bpObserver = new IntersectionObserver(entries => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                const el = entry.target;
+                if (el.dataset.bpRevealed) return;
+                el.dataset.bpRevealed = '1';
+                el.classList.add('is-assembling');
+                setTimeout(() => el.classList.remove('is-assembling'), 1150);
+                bpObserver.unobserve(el);
+            });
+        }, { threshold: 0.14 });
+        blueprintEls.forEach(el => bpObserver.observe(el));
+    }
+
+    function pulseBlueprintFocus(el, durationMs) {
+        if (!el) return;
+        const prev = bpFocusTimers.get(el);
+        if (prev) clearTimeout(prev);
+        el.classList.add('is-agent-focus');
+        const tid = setTimeout(() => {
+            el.classList.remove('is-agent-focus');
+            bpFocusTimers.delete(el);
+        }, durationMs);
+        bpFocusTimers.set(el, tid);
+    }
+
+    // 2C. Autonomous Multi-Agent Cursor Swarm (Ambient AI Builder Presence)
+    if (!reducedMotion) {
+        const AGENT_DEFS = [
+            { color: '#1da9c0', glow: 'rgba(29, 169, 192, 0.45)', role: 'layout' },
+            { color: '#7ee8f5', glow: 'rgba(126, 232, 245, 0.40)', role: 'motion' },
+            { color: '#7f5cff', glow: 'rgba(127, 92, 255, 0.45)', role: 'sync' },
+            { color: '#34d399', glow: 'rgba(52, 211, 153, 0.40)', role: 'audit' },
+            { color: '#f472b6', glow: 'rgba(244, 114, 182, 0.40)', role: 'render' },
+            { color: '#fbbf24', glow: 'rgba(251, 191, 36, 0.38)', role: 'shader' },
+            { color: '#60a5fa', glow: 'rgba(96, 165, 250, 0.42)', role: 'build' },
+            { color: '#c084fc', glow: 'rgba(192, 132, 252, 0.42)', role: 'ui' }
+        ];
+
+        const swarmCanvas = document.createElement('canvas');
+        swarmCanvas.id = 'agentic-swarm-canvas';
+        swarmCanvas.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(swarmCanvas);
+        const sCtx = swarmCanvas.getContext('2d');
+
+        let swW = 0, swH = 0, swDpr = 1;
+        function resizeSwarmCanvas() {
+            swW = window.innerWidth;
+            swH = window.innerHeight;
+            swDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+            swarmCanvas.width = Math.round(swW * swDpr);
+            swarmCanvas.height = Math.round(swH * swDpr);
+        }
+        resizeSwarmCanvas();
+
+        let visibleCardRects = [];
+        let targetRefreshTimer = 0;
+        function refreshSwarmTargets() {
+            visibleCardRects = [];
+            for (let i = 0; i < blueprintEls.length; i++) {
+                const el = blueprintEls[i];
+                const r = el.getBoundingClientRect();
+                if (r.width > 40 && r.height > 40 && r.bottom > 40 && r.top < swH - 40) {
+                    visibleCardRects.push({
+                        el,
+                        left: r.left,
+                        top: r.top,
+                        width: r.width,
+                        height: r.height
+                    });
+                }
+            }
+        }
+        function scheduleTargetRefresh() {
+            if (targetRefreshTimer) return;
+            targetRefreshTimer = setTimeout(() => {
+                targetRefreshTimer = 0;
+                refreshSwarmTargets();
+            }, 180);
+        }
+        window.addEventListener('scroll', scheduleTargetRefresh, { passive: true });
+        window.addEventListener('resize', () => {
+            resizeSwarmCanvas();
+            scheduleTargetRefresh();
+        }, { passive: true });
+        refreshSwarmTargets();
+
+        function pickAgentDestination(agentIndex) {
+            if (visibleCardRects.length > 0 && Math.random() < 0.68) {
+                const pick = visibleCardRects[(agentIndex + Math.floor(Math.random() * visibleCardRects.length)) % visibleCardRects.length];
+                // Aim at one of the 4 card corners or top/bottom borders so content stays clear
+                const corner = Math.floor(Math.random() * 4);
+                const padX = (corner === 0 || corner === 2) ? 14 : pick.width - 14;
+                const padY = (corner === 0 || corner === 1) ? 14 : pick.height - 14;
+                const jitterX = (Math.random() - 0.5) * 32;
+                const jitterY = (Math.random() - 0.5) * 18;
+                return {
+                    x: Math.max(24, Math.min(swW - 36, pick.left + padX + jitterX)),
+                    y: Math.max(24, Math.min(swH - 36, pick.top + padY + jitterY)),
+                    card: pick.el
+                };
+            }
+            // Peripheral roam keeping center hero text/cube clean
+            const onSide = Math.random() < 0.72;
+            const x = onSide
+                ? (Math.random() < 0.5 ? swW * (0.05 + Math.random() * 0.22) : swW * (0.73 + Math.random() * 0.22))
+                : swW * (0.12 + Math.random() * 0.76);
+            const y = swH * (0.1 + Math.random() * 0.8);
+            return { x, y, card: null };
+        }
+
+        const agents = AGENT_DEFS.map((def, idx) => {
+            const angle = (idx / AGENT_DEFS.length) * Math.PI * 2;
+            const orbitR = 72;
+            const startX = swW * 0.5 + Math.cos(angle) * orbitR;
+            const startY = swH * 0.45 + Math.sin(angle) * orbitR;
+            const dest = pickAgentDestination(idx);
+            return {
+                ...def,
+                idx,
+                x: startX,
+                y: startY,
+                vx: Math.cos(angle + Math.PI * 0.5) * 2.2,
+                vy: Math.sin(angle + Math.PI * 0.5) * 2.2,
+                tx: dest.x,
+                ty: dest.y,
+                targetCard: dest.card,
+                state: 'swirl',
+                stateTimer: 0.75 + idx * 0.08,
+                orbitAngle: angle,
+                labelAlpha: 0,
+                seed: idx * 1.91 + 0.5,
+                trail: []
+            };
+        });
+        diag.swarmAgents = agents.length;
+
+        function triggerSwarmBootSwirl() {
+            refreshSwarmTargets();
+            agents.forEach((ag, idx) => {
+                const angle = (idx / agents.length) * Math.PI * 2;
+                ag.x = swW * 0.5 + Math.cos(angle) * 58;
+                ag.y = swH * 0.45 + Math.sin(angle) * 58;
+                ag.orbitAngle = angle;
+                ag.state = 'swirl';
+                ag.stateTimer = 0.85 + idx * 0.07;
+                ag.trail.length = 0;
+                const dest = pickAgentDestination(idx);
+                ag.tx = dest.x;
+                ag.ty = dest.y;
+                ag.targetCard = dest.card;
+            });
+        }
+        window.addEventListener('intro-finished', triggerSwarmBootSwirl);
+
+        function drawAgentCursorShape(ctx, x, y, color, glow, role, labelAlpha) {
+            ctx.save();
+            ctx.translate(x, y);
+
+            // Soft glow halo
+            ctx.shadowColor = glow;
+            ctx.shadowBlur = 10;
+
+            // Sleek dark-filled vector pointer polygon angled top-left
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(0, 14.5);
+            ctx.lineTo(3.8, 11.2);
+            ctx.lineTo(6.6, 16.5);
+            ctx.lineTo(8.9, 15.3);
+            ctx.lineTo(6.1, 10.1);
+            ctx.lineTo(10.8, 9.6);
+            ctx.closePath();
+
+            ctx.fillStyle = '#070c14';
+            ctx.fill();
+            ctx.lineWidth = 1.55;
+            ctx.strokeStyle = color;
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+
+            ctx.shadowBlur = 0;
+
+            if (labelAlpha > 0.04) {
+                ctx.globalAlpha = labelAlpha;
+                ctx.font = '600 10px "Rajdhani", "Poppins", sans-serif';
+                const textW = Math.ceil(ctx.measureText(role).width);
+                const pillW = textW + 12;
+                const pillH = 16;
+                const px = 12;
+                const py = 12;
+
+                ctx.fillStyle = 'rgba(7, 13, 22, 0.86)';
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                if (typeof ctx.roundRect === 'function') {
+                    ctx.roundRect(px, py, pillW, pillH, 99);
+                } else {
+                    ctx.rect(px, py, pillW, pillH);
+                }
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = '#eaf6ff';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(role, px + 6, py + pillH * 0.5 + 0.5);
+            }
+            ctx.restore();
+        }
+
+        let swarmLastTs = performance.now();
+        let swarmRaf = 0;
+
+        function tickSwarm(now) {
+            swarmRaf = 0;
+            if (document.hidden) return;
+            swarmRaf = requestAnimationFrame(tickSwarm);
+
+            const dt = Math.min(0.05, Math.max(0.008, (now - swarmLastTs) * 0.001));
+            swarmLastTs = now;
+
+            if (document.documentElement.classList.contains('intro-active')) {
+                sCtx.clearRect(0, 0, swarmCanvas.width, swarmCanvas.height);
+                return;
+            }
+
+            sCtx.setTransform(swDpr, 0, 0, swDpr, 0, 0);
+            sCtx.clearRect(0, 0, swW, swH);
+
+            const tSec = now * 0.001;
+            const dt60 = dt * 60;
+
+            for (let i = 0; i < agents.length; i++) {
+                const ag = agents[i];
+
+                if (ag.state === 'swirl') {
+                    ag.stateTimer -= dt;
+                    ag.orbitAngle += dt * 4.2;
+                    const progress = Math.max(0, 1 - ag.stateTimer / 1.4);
+                    const radius = 54 + progress * Math.min(swW, swH) * 0.24;
+                    const desiredX = swW * 0.5 + Math.cos(ag.orbitAngle) * radius;
+                    const desiredY = swH * 0.45 + Math.sin(ag.orbitAngle) * radius;
+                    ag.vx = (desiredX - ag.x) * 0.18;
+                    ag.vy = (desiredY - ag.y) * 0.18;
+                    ag.x += ag.vx;
+                    ag.y += ag.vy;
+                    ag.labelAlpha += (0.85 - ag.labelAlpha) * 0.1;
+                    if (ag.stateTimer <= 0) {
+                        ag.state = 'glide';
+                    }
+                } else if (ag.state === 'glide') {
+                    const dx = ag.tx - ag.x;
+                    const dy = ag.ty - ag.y;
+                    const dist = Math.hypot(dx, dy);
+
+                    // Subtle organic wave drift + steering
+                    const driftX = Math.cos(tSec * 1.4 + ag.seed) * 0.28;
+                    const driftY = Math.sin(tSec * 1.7 + ag.seed) * 0.28;
+                    const accel = dist > 160 ? 0.036 : 0.048;
+                    ag.vx = (ag.vx + dx * accel * dt + driftX * dt60 * 0.12) * Math.pow(0.89, dt60);
+                    ag.vy = (ag.vy + dy * accel * dt + driftY * dt60 * 0.12) * Math.pow(0.89, dt60);
+
+                    // Repel gently away from the user's active pointer
+                    if (userPointer.active) {
+                        const ux = ag.x - userPointer.x;
+                        const uy = ag.y - userPointer.y;
+                        const uDist = Math.hypot(ux, uy);
+                        if (uDist > 1 && uDist < 120) {
+                            const push = ((120 - uDist) / 120) * 1.45 * dt60;
+                            ag.vx += (ux / uDist) * push;
+                            ag.vy += (uy / uDist) * push;
+                        }
+                    }
+
+                    ag.x += ag.vx * dt60;
+                    ag.y += ag.vy * dt60;
+                    ag.labelAlpha += (0.28 - ag.labelAlpha) * 0.08;
+
+                    if (dist < 15) {
+                        ag.state = 'dwell';
+                        ag.stateTimer = 0.7 + Math.random() * 0.85;
+                        if (ag.targetCard) {
+                            pulseBlueprintFocus(ag.targetCard, Math.round(ag.stateTimer * 1000) + 180);
+                        }
+                    }
+                } else {
+                    // Dwell / inspect card corner
+                    ag.stateTimer -= dt;
+                    ag.vx *= Math.pow(0.75, dt60);
+                    ag.vy *= Math.pow(0.75, dt60);
+                    ag.x += Math.sin(tSec * 2.5 + ag.seed) * 0.18;
+                    ag.y += Math.cos(tSec * 2.2 + ag.seed) * 0.18;
+                    ag.labelAlpha += (0.94 - ag.labelAlpha) * 0.14;
+
+                    if (userPointer.active) {
+                        const ux = ag.x - userPointer.x;
+                        const uy = ag.y - userPointer.y;
+                        const uDist = Math.hypot(ux, uy);
+                        if (uDist < 95) {
+                            ag.stateTimer = 0; // scatter immediately if user approaches
+                        }
+                    }
+
+                    if (ag.stateTimer <= 0) {
+                        const dest = pickAgentDestination(ag.idx);
+                        ag.tx = dest.x;
+                        ag.ty = dest.y;
+                        ag.targetCard = dest.card;
+                        ag.state = 'glide';
+                    }
+                }
+
+                ag.trail.push({ x: ag.x, y: ag.y });
+                if (ag.trail.length > 9) ag.trail.shift();
+
+                // Draw smooth tapered motion ribbon trail
+                if (ag.trail.length > 2) {
+                    for (let p = 1; p < ag.trail.length; p++) {
+                        const tFrac = p / ag.trail.length;
+                        sCtx.beginPath();
+                        sCtx.moveTo(ag.trail[p - 1].x, ag.trail[p - 1].y);
+                        sCtx.lineTo(ag.trail[p].x, ag.trail[p].y);
+                        sCtx.strokeStyle = ag.color;
+                        sCtx.globalAlpha = tFrac * 0.34;
+                        sCtx.lineWidth = tFrac * 2.1;
+                        sCtx.lineCap = 'round';
+                        sCtx.stroke();
+                    }
+                    sCtx.globalAlpha = 1;
+                }
+
+                drawAgentCursorShape(sCtx, ag.x, ag.y, ag.color, ag.glow, ag.role, ag.labelAlpha);
+            }
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && !swarmRaf) {
+                swarmLastTs = performance.now();
+                swarmRaf = requestAnimationFrame(tickSwarm);
+            }
+        });
+        swarmRaf = requestAnimationFrame(tickSwarm);
+    }
+
+    if (!finePointer || reducedMotion) return;
+
+    // 3. Spring-Physics Custom Cursor with Contextual Morphing
+    const cursorRoot = document.createElement('div');
+    cursorRoot.id = 'agentic-cursor';
+    cursorRoot.setAttribute('aria-hidden', 'true');
+    cursorRoot.innerHTML =
+        '<div class="agentic-cursor-ring"><span class="agentic-cursor-label"></span></div>' +
+        '<div class="agentic-cursor-dot"></div>';
+    document.body.appendChild(cursorRoot);
+
+    const ringEl = cursorRoot.querySelector('.agentic-cursor-ring');
+    const dotEl = cursorRoot.querySelector('.agentic-cursor-dot');
+    const labelEl = cursorRoot.querySelector('.agentic-cursor-label');
+
+    document.documentElement.classList.add('has-agentic-cursor');
+    diag.cursorEnabled = true;
+
+    const cState = {
+        tx: -200, ty: -200,
+        dx: -200, dy: -200,
+        rx: -200, ry: -200,
+        vx: 0, vy: 0,
+        visible: false,
+        pressed: false,
+        mode: 'default',
+        label: '',
+        raf: 0
+    };
+
+    const INTERACTIVE_SEL = 'a, button, [role="button"], .cube-face, .offer-letter-card, .github-repo-card, .leetcode-panel, .chip, .os-icon, .start-app, .carousel-3d-nav, .certificate-zoom, #bot-toggle';
+    const DRAG_SEL = '.cube-stage, #laptopStage, #carousel3d';
+    const NATIVE_SEL = 'input, textarea, select, iframe, [contenteditable="true"]';
+
+    function setCursorMode(mode, label) {
+        if (cState.mode === mode && cState.label === label) return;
+        cState.mode = mode;
+        cState.label = label;
+        diag.cursorState = mode;
+        cursorRoot.dataset.mode = mode;
+        labelEl.textContent = label || '';
+    }
+
+    function detectTargetMode(target) {
+        if (!(target instanceof Element)) return ['default', ''];
+        if (target.closest(NATIVE_SEL)) return ['native', ''];
+        const dragEl = target.closest(DRAG_SEL);
+        if (dragEl && !target.closest('a, button')) return ['drag', 'DRAG'];
+        const interactive = target.closest(INTERACTIVE_SEL);
+        if (interactive) {
+            if (interactive.matches('.offer-letter-link, .github-repo-card, a[target="_blank"]')) {
+                return ['action', 'OPEN ↗'];
+            }
+            if (interactive.matches('.certificate-zoom')) return ['action', 'ZOOM'];
+            if (interactive.matches('.cube-face')) return ['action', 'VIEW'];
+            return ['hover', ''];
+        }
+        return ['default', ''];
+    }
+
+    function scheduleCursorTick() {
+        if (!cState.raf) {
+            cState.lastNow = performance.now();
+            cState.raf = requestAnimationFrame(tickCursor);
+        }
+    }
+
+    function tickCursor(now) {
+        cState.raf = 0;
+        const dt = Math.min(0.05, Math.max(0.001, ((now || performance.now()) - (cState.lastNow || performance.now())) * 0.001));
+        cState.lastNow = now || performance.now();
+        const prevRx = cState.rx;
+        const prevRy = cState.ry;
+
+        const dotAlpha = 1 - Math.exp(-dt * 40);
+        const ringAlpha = 1 - Math.exp(-dt * 16);
+        cState.dx += (cState.tx - cState.dx) * dotAlpha;
+        cState.dy += (cState.ty - cState.dy) * dotAlpha;
+        cState.rx += (cState.tx - cState.rx) * ringAlpha;
+        cState.ry += (cState.ty - cState.ry) * ringAlpha;
+
+        const vx = cState.rx - prevRx;
+        const vy = cState.ry - prevRy;
+        const speed = Math.hypot(vx, vy);
+        const angle = speed > 0.25 ? Math.atan2(vy, vx) * (180 / Math.PI) : 0;
+        const stretch = cState.mode === 'default' ? Math.min(0.24, speed * 0.012) : 0;
+        const sx = 1 + stretch;
+        const sy = 1 - stretch * 0.55;
+
+        dotEl.style.transform = `translate3d(${cState.dx.toFixed(2)}px, ${cState.dy.toFixed(2)}px, 0) translate(-50%, -50%)`;
+        ringEl.style.transform =
+            `translate3d(${cState.rx.toFixed(2)}px, ${cState.ry.toFixed(2)}px, 0) translate(-50%, -50%) rotate(${angle.toFixed(1)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+
+        const settled =
+            Math.abs(cState.tx - cState.dx) < 0.05 &&
+            Math.abs(cState.ty - cState.dy) < 0.05 &&
+            Math.abs(cState.tx - cState.rx) < 0.08 &&
+            Math.abs(cState.ty - cState.ry) < 0.08;
+
+        if (!settled && cState.visible) {
+            cState.raf = requestAnimationFrame(tickCursor);
+        }
+    }
+
+    // Hero intro gentle parallax
+    const cubeIntro = document.querySelector('.cube-intro');
+
+    window.addEventListener('pointermove', e => {
+        if (e.pointerType === 'touch') {
+            document.documentElement.classList.remove('has-agentic-cursor');
+            cursorRoot.classList.remove('is-visible');
+            diag.cursorEnabled = false;
+            return;
+        }
+        cState.tx = e.clientX;
+        cState.ty = e.clientY;
+        if (!cState.visible) {
+            cState.dx = cState.rx = e.clientX;
+            cState.dy = cState.ry = e.clientY;
+            cState.visible = true;
+            cursorRoot.classList.add('is-visible');
+        }
+        const [mode, label] = detectTargetMode(e.target);
+        setCursorMode(mode, label);
+        scheduleCursorTick();
+
+        if (cubeIntro && window.scrollY < window.innerHeight * 0.85) {
+            const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * -10;
+            const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * -8;
+            cubeIntro.style.setProperty('--hero-px', nx.toFixed(2) + 'px');
+            cubeIntro.style.setProperty('--hero-py', ny.toFixed(2) + 'px');
+        }
+    }, { passive: true });
+
+    document.addEventListener('pointerleave', () => {
+        cState.visible = false;
+        cursorRoot.classList.remove('is-visible');
+    });
+
+    window.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'touch') return;
+        cState.pressed = true;
+        cursorRoot.classList.add('is-pressed');
+    }, { passive: true });
+
+    window.addEventListener('pointerup', () => {
+        cState.pressed = false;
+        cursorRoot.classList.remove('is-pressed');
+    }, { passive: true });
+
+    // 4. Cursor-Tracked Spotlight Cards (non-invasive overlay span avoids clobbering ::before/::after)
+    const SPOTLIGHT_SEL = '.resume-card, .internship-card, .offer-letter-card, .college, .school, .leetcode-panel, .github-panel, .github-metric-tile, .resume-stat, .about-card';
+    function attachSpotlight(el) {
+        if (!el || el.classList.contains('agentic-spotlight')) return;
+        el.classList.add('agentic-spotlight');
+        if (!el.querySelector(':scope > .agentic-spot-glow')) {
+            const glow = document.createElement('span');
+            glow.className = 'agentic-spot-glow';
+            glow.setAttribute('aria-hidden', 'true');
+            el.insertBefore(glow, el.firstChild);
+        }
+        diag.spotlightCards++;
+    }
+    document.querySelectorAll(SPOTLIGHT_SEL).forEach(attachSpotlight);
+
+    document.addEventListener('pointermove', e => {
+        const card = e.target instanceof Element ? e.target.closest('.agentic-spotlight, .github-repo-card') : null;
+        if (!card) return;
+        if (card.classList.contains('github-repo-card') && !card.classList.contains('agentic-spotlight')) {
+            attachSpotlight(card);
+        }
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty('--spot-x', (e.clientX - rect.left).toFixed(1) + 'px');
+        card.style.setProperty('--spot-y', (e.clientY - rect.top).toFixed(1) + 'px');
+        card.style.setProperty('--spot-on', '1');
+    }, { passive: true });
+
+    document.addEventListener('pointerout', e => {
+        const card = e.target instanceof Element ? e.target.closest('.agentic-spotlight, .github-repo-card') : null;
+        if (card && (!e.relatedTarget || !card.contains(e.relatedTarget))) {
+            card.style.setProperty('--spot-on', '0');
+        }
+    }, { passive: true });
+
+    // 5. Magnetic Pull on Primary CTAs & Social Links
+    const MAGNETIC_SEL = '.resume-btn, .offer-letter-link, .github-btn, .leetcode-btn, .hackathon-github, .skills-btn, .carousel-3d-nav, .socialmedia a';
+    document.querySelectorAll(MAGNETIC_SEL).forEach(el => {
+        el.classList.add('agentic-magnetic');
+        diag.magneticTargets++;
+        el.addEventListener('pointermove', e => {
+            const rect = el.getBoundingClientRect();
+            const dx = (e.clientX - (rect.left + rect.width / 2)) / Math.max(1, rect.width * 0.5);
+            const dy = (e.clientY - (rect.top + rect.height / 2)) / Math.max(1, rect.height * 0.5);
+            el.style.setProperty('--mag-x', (dx * 6).toFixed(2) + 'px');
+            el.style.setProperty('--mag-y', (dy * 5).toFixed(2) + 'px');
+        }, { passive: true });
+        el.addEventListener('pointerleave', () => {
+            el.style.setProperty('--mag-x', '0px');
+            el.style.setProperty('--mag-y', '0px');
+        });
+    });
+
+    // 6. Subtle 3D Micro-Tilt on Showcase Cards
+    const TILT_SEL = '.offer-letter-card, .internship-card, .college, .school, .resume-stat';
+    document.querySelectorAll(TILT_SEL).forEach(el => {
+        el.classList.add('agentic-tilt');
+        diag.tiltCards++;
+        el.addEventListener('pointermove', e => {
+            const rect = el.getBoundingClientRect();
+            const nx = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
+            const ny = (e.clientY - rect.top) / Math.max(1, rect.height) - 0.5;
+            el.style.setProperty('--tilt-rx', (-ny * 4.2).toFixed(2) + 'deg');
+            el.style.setProperty('--tilt-ry', (nx * 4.6).toFixed(2) + 'deg');
+        }, { passive: true });
+        el.addEventListener('pointerleave', () => {
+            el.style.setProperty('--tilt-rx', '0deg');
+            el.style.setProperty('--tilt-ry', '0deg');
+        });
     });
 })();

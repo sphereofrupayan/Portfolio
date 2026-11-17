@@ -476,54 +476,58 @@
     <div id="skillsContent" class="skills-content">
 
         <div class="skill-category">
-    <h3><span class="cat-dot dot-cyan"></span>Programming Languages</h3>
-    <div class="skill-static">
-        <span>C</span><span>C++</span><span>Java</span><span>Python</span><span>JavaScript</span>
-    </div>
-</div>
-
-        <div class="skill-category">
-            <h3><span class="cat-dot dot-violet"></span>Frontend</h3>
+            <h3><span class="cat-dot dot-cyan"></span>Programming Languages</h3>
             <div class="skill-static">
-                <span>HTML</span><span>CSS</span><span>React</span>
+                <span>Java</span><span>Python</span><span>C</span><span>C++</span><span>JavaScript</span><span>HTML5</span><span>CSS3</span>
             </div>
         </div>
 
         <div class="skill-category">
-            <h3><span class="cat-dot dot-gold"></span>Backend</h3>
+            <h3><span class="cat-dot dot-violet"></span>Frontend Development</h3>
             <div class="skill-static">
-                <span>Node.js</span><span>Flask</span><span>EmailJS</span>
+                <span>React.js</span><span>Next.js</span><span>Vite</span><span>Responsive Design</span>
             </div>
         </div>
 
         <div class="skill-category">
-            <h3><span class="cat-dot dot-cyan"></span>Database</h3>
+            <h3><span class="cat-dot dot-gold"></span>Backend Development</h3>
             <div class="skill-static">
-                <span>MySQL</span><span>Oracle 21C</span>
+                <span>Node.js</span><span>Express.js</span><span>Flask</span><span>REST APIs</span><span>Socket.IO</span>
             </div>
         </div>
 
         <div class="skill-category">
-            <h3><span class="cat-dot dot-violet"></span>Tools</h3>
+            <h3><span class="cat-dot dot-cyan"></span>Databases &amp; Authentication</h3>
             <div class="skill-static">
-                <span>GitHub</span><span>VS Code</span><span>Postman</span><span>Render</span>
+                <span>MySQL</span><span>SQLite</span><span>Oracle Database 21c</span><span>Firebase</span><span>Firebase Authentication</span><span>JWT</span>
             </div>
         </div>
 
         <div class="skill-category">
-            <h3><span class="cat-dot dot-gold"></span>Design</h3>
+            <h3><span class="cat-dot dot-violet"></span>Cloud &amp; Deployment</h3>
             <div class="skill-static">
-                <span>Canva</span><span>Figma</span>
+                <span>AWS</span><span>EC2</span><span>AWS Lambda</span><span>Amazon S3</span><span>CloudFront</span><span>Vercel</span><span>Render</span><span>Netlify</span>
             </div>
         </div>
 
         <div class="skill-category">
-            <h3><span class="cat-dot dot-cyan"></span>Other Technologies</h3>
-            <div class="skill-marquee">
-                <div class="skill-track">
-                    <span>OpenCV</span><span>MediaPipe</span><span>NumPy</span><span>PyAutoGUI</span><span>Keil uVision</span><span>R Studio</span><span>Matlab</span><span>ModelSim</span>
-                    <span>OpenCV</span><span>MediaPipe</span><span>NumPy</span><span>PyAutoGUI</span><span>Keil uVision</span><span>R Studio</span><span>Matlab</span><span>ModelSim</span>
-                </div>
+            <h3><span class="cat-dot dot-gold"></span>AI, Machine Learning &amp; Computer Vision</h3>
+            <div class="skill-static">
+                <span>Groq API</span><span>Gemini API</span><span>OpenCV</span><span>MediaPipe</span><span>NumPy</span><span>PyAutoGUI</span><span>AI API Integration</span>
+            </div>
+        </div>
+
+        <div class="skill-category">
+            <h3><span class="cat-dot dot-cyan"></span>Developer Tools</h3>
+            <div class="skill-static">
+                <span>Git</span><span>GitHub</span><span>VS Code</span><span>Postman</span><span>Figma</span><span>Canva</span><span>npm</span>
+            </div>
+        </div>
+
+        <div class="skill-category">
+            <h3><span class="cat-dot dot-violet"></span>Core Computer Science</h3>
+            <div class="skill-static">
+                <span>Data Structures &amp; Algorithms</span><span>OOP</span><span>DBMS</span><span>Operating Systems</span><span>Computer Networks</span><span>Compiler Design</span>
             </div>
         </div>
     </div>
@@ -543,31 +547,215 @@
     </section>
 </div>
 </div>
-<section class="leetcode-section">
+<section class="leetcode-section" id="leetcode">
     <canvas id="leetcode-canvas"></canvas>
 
     <div class="leetcode-carousel" role="region" aria-label="Coding profiles" aria-roledescription="carousel" tabindex="0">
     <div class="leetcode-slides" aria-live="polite">
-    <div class="leetcode-card is-active" role="group" aria-roledescription="slide" aria-label="LeetCode profile" aria-hidden="false">
-        <div class="leetcode-icon">
-            <svg viewBox="0 0 24 24" width="30" height="30" fill="none">
-                <path d="M13.5 2.5 6.6 9.4a3 3 0 0 0 0 4.2l5 5a3 3 0 0 0 4.24 0l1.2-1.2a1 1 0 0 0-1.42-1.4l-1.2 1.2a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 0-1.4l6.9-6.9a1 1 0 0 0-1.42-1.4Z" fill="currentColor"/>
-                <path d="M9.5 14.5h8a1 1 0 1 0 0-2h-8a1 1 0 1 0 0 2Z" fill="currentColor"/>
-            </svg>
+    <div class="leetcode-card leetcode-dashboard-card is-active" role="group" aria-roledescription="slide" aria-label="LeetCode profile" aria-hidden="false">
+        <div class="leetcode-dash-header">
+            <div class="leetcode-dash-identity">
+                <div class="leetcode-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none">
+                        <path d="M13.5 2.5 6.6 9.4a3 3 0 0 0 0 4.2l5 5a3 3 0 0 0 4.24 0l1.2-1.2a1 1 0 0 0-1.42-1.4l-1.2 1.2a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 0-1.4l6.9-6.9a1 1 0 0 0-1.42-1.4Z" fill="currentColor"/>
+                        <path d="M9.5 14.5h8a1 1 0 1 0 0-2h-8a1 1 0 1 0 0 2Z" fill="currentColor"/>
+                    </svg>
+                </div>
+                <div class="leetcode-dash-titles">
+                    <div class="leetcode-eyebrow-row">
+                        <span class="leetcode-eyebrow">Problem Solving</span>
+                        <span class="leetcode-status-pill is-loading" id="leetcode-sync-status" aria-live="polite">
+                            <span class="leetcode-status-dot" aria-hidden="true"></span>
+                            <span class="leetcode-status-text">Syncing live stats</span>
+                        </span>
+                    </div>
+                    <div class="leetcode-title-row">
+                        <h3 class="leetcode-title">LeetCode Activity</h3>
+                        <span class="leetcode-handle">@rupayan18</span>
+                    </div>
+                    <p class="leetcode-desc">
+                        Sharpening algorithms &amp; data structures, one problem at a time.
+                    </p>
+                </div>
+            </div>
+
+            <div class="leetcode-dash-actions">
+                <button type="button" class="leetcode-refresh-btn" id="leetcode-refresh-btn" aria-label="Refresh live LeetCode data" title="Refresh live LeetCode data">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true">
+                        <path d="M20 11a8 8 0 0 0-14.9-3M4 5v3.5h3.5M4 13a8 8 0 0 0 14.9 3M20 19v-3.5h-3.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </button>
+                <a href="https://leetcode.com/u/rupayan18/" target="_blank" rel="noopener noreferrer" class="leetcode-btn">
+                    View Profile
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
+                        <path d="M7 17L17 7M17 7H9M17 7V15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </a>
+            </div>
         </div>
 
-        <div class="leetcode-content">
-            <p class="leetcode-eyebrow">Problem Solving</p>
-            <h3 class="leetcode-title">LeetCode Profile</h3>
-            <p class="leetcode-desc">
-                Sharpening algorithms &amp; data structures, one problem at a time.
-            </p>
-            <a href="https://leetcode.com/u/rupayan18/" target="_blank" rel="noopener noreferrer" class="leetcode-btn">
-                View Profile
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
-                    <path d="M7 17L17 7M17 7H9M17 7V15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-            </a>
+        <div class="leetcode-dashboard-body">
+            <div class="leetcode-stats-grid">
+                <div class="leetcode-panel leetcode-panel--stats is-loading" data-lc-slot="stats">
+                    <div class="leetcode-panel-head">
+                        <span class="leetcode-panel-kicker">Consistency</span>
+                        <span class="leetcode-panel-meta">Active Days &amp; Max Streak</span>
+                    </div>
+                    <div class="leetcode-panel-stage">
+                        <div class="leetcode-skeleton leetcode-skeleton--card" aria-hidden="true">
+                            <span class="lc-skel-block"></span>
+                            <span class="lc-skel-divider"></span>
+                            <span class="lc-skel-block"></span>
+                        </div>
+                        <div class="leetcode-svg-host" aria-label="LeetCode active days and maximum streak statistics"></div>
+                        <div class="leetcode-error-state" hidden>
+                            <p class="leetcode-error-msg">Unable to load streak stats right now.</p>
+                            <button type="button" class="leetcode-retry-btn" data-lc-retry="stats">Retry</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="leetcode-panel leetcode-panel--problems is-loading" data-lc-slot="problems">
+                    <div class="leetcode-panel-head">
+                        <span class="leetcode-panel-kicker">Solved Problems</span>
+                        <span class="leetcode-panel-meta">Easy · Medium · Hard</span>
+                    </div>
+                    <div class="leetcode-panel-stage">
+                        <div class="leetcode-skeleton leetcode-skeleton--card" aria-hidden="true">
+                            <span class="lc-skel-ring"></span>
+                            <span class="lc-skel-bars">
+                                <i></i><i></i><i></i>
+                            </span>
+                        </div>
+                        <div class="leetcode-svg-host" aria-label="LeetCode solved problems breakdown"></div>
+                        <div class="leetcode-error-state" hidden>
+                            <p class="leetcode-error-msg">Unable to load solved problems right now.</p>
+                            <button type="button" class="leetcode-retry-btn" data-lc-retry="problems">Retry</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="leetcode-panel leetcode-panel--heatmap is-loading" data-lc-slot="heatmap">
+                <div class="leetcode-panel-head">
+                    <div class="leetcode-panel-head-left">
+                        <span class="leetcode-panel-kicker">Contribution Heatmap</span>
+                        <span class="leetcode-panel-meta">Rolling 12 Months · Live</span>
+                    </div>
+                    <div class="leetcode-heatmap-legend" aria-hidden="true">
+                        <span>Less</span>
+                        <i class="lc-swatch lc-swatch--0"></i>
+                        <i class="lc-swatch lc-swatch--1"></i>
+                        <i class="lc-swatch lc-swatch--2"></i>
+                        <i class="lc-swatch lc-swatch--3"></i>
+                        <span>More</span>
+                    </div>
+                </div>
+                <div class="leetcode-panel-stage leetcode-heatmap-stage">
+                    <div class="leetcode-skeleton leetcode-skeleton--heatmap" aria-hidden="true"></div>
+                    <div class="leetcode-heatmap-scroll">
+                        <div class="leetcode-svg-host leetcode-heatmap-host" aria-label="LeetCode contribution heatmap"></div>
+                    </div>
+                    <div class="leetcode-heatmap-tooltip" role="tooltip" hidden></div>
+                    <div class="leetcode-error-state" hidden>
+                        <p class="leetcode-error-msg">Unable to load contribution heatmap right now.</p>
+                        <button type="button" class="leetcode-retry-btn" data-lc-retry="heatmap">Retry</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="leetcode-card github-dashboard-card" id="github" role="group" aria-roledescription="slide" aria-label="GitHub profile" aria-hidden="true">
+        <div class="github-dash-header">
+            <div class="github-dash-identity">
+                <div class="github-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="25" height="25" fill="currentColor">
+                        <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/>
+                    </svg>
+                </div>
+                <div class="github-dash-titles">
+                    <div class="github-eyebrow-row">
+                        <span class="github-eyebrow">Open Source</span>
+                        <span class="leetcode-status-pill is-loading" id="github-sync-status" aria-live="polite">
+                            <span class="leetcode-status-dot" aria-hidden="true"></span>
+                            <span class="leetcode-status-text">Syncing GitHub data</span>
+                        </span>
+                    </div>
+                    <div class="github-title-row">
+                        <h3 class="github-title">GitHub Activity</h3>
+                        <span class="github-handle">@sphereofrupayan</span>
+                    </div>
+                    <p class="github-desc">
+                        Live contribution heatmap and public repositories.
+                    </p>
+                </div>
+            </div>
+
+            <div class="github-dash-actions">
+                <button type="button" class="leetcode-refresh-btn github-refresh-btn" id="github-refresh-btn" aria-label="Refresh GitHub activity" title="Refresh GitHub activity">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true">
+                        <path d="M20 11a8 8 0 0 0-14.9-3M4 5v3.5h3.5M4 13a8 8 0 0 0 14.9 3M20 19v-3.5h-3.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </button>
+                <a href="https://github.com/sphereofrupayan" target="_blank" rel="noopener noreferrer" class="github-btn">
+                    View GitHub
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
+                        <path d="M7 17L17 7M17 7H9M17 7V15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </a>
+            </div>
+        </div>
+
+        <div class="github-dashboard-body">
+            <!-- Interactive GitHub Contribution Heatmap -->
+            <div class="github-panel github-panel--heatmap is-loading" id="github-heatmap-panel">
+                <div class="github-panel-head">
+                    <div class="github-panel-head-left">
+                        <span class="github-panel-kicker">Contribution Heatmap</span>
+                        <span class="github-panel-meta" id="github-contrib-summary">Loading trailing 12 months…</span>
+                    </div>
+                    <div class="leetcode-heatmap-legend" aria-hidden="true">
+                        <span>Less</span>
+                        <i class="gh-swatch gh-swatch--0"></i>
+                        <i class="gh-swatch gh-swatch--1"></i>
+                        <i class="gh-swatch gh-swatch--2"></i>
+                        <i class="gh-swatch gh-swatch--3"></i>
+                        <i class="gh-swatch gh-swatch--4"></i>
+                        <span>More</span>
+                    </div>
+                </div>
+                <div class="github-panel-stage github-heatmap-stage" id="github-heatmap-stage">
+                    <div class="leetcode-skeleton leetcode-skeleton--heatmap" aria-hidden="true"></div>
+                    <div class="github-heatmap-scroll" id="github-heatmap-scroll">
+                        <div class="github-heatmap-host" id="github-heatmap-host" aria-label="GitHub contribution heatmap"></div>
+                    </div>
+                    <div class="leetcode-heatmap-tooltip github-heatmap-tooltip" id="github-heatmap-tooltip" role="tooltip" hidden></div>
+                    <div class="leetcode-error-state" id="github-heatmap-error" hidden>
+                        <p class="leetcode-error-msg">Unable to load GitHub contribution heatmap right now.</p>
+                        <button type="button" class="leetcode-retry-btn" id="github-heatmap-retry">Retry</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Minimal Public Repositories -->
+            <div class="github-panel github-panel--repos is-loading" id="github-repos-panel">
+                <div class="github-panel-head">
+                    <div class="github-panel-head-left">
+                        <span class="github-panel-kicker">Repositories</span>
+                        <span class="github-panel-meta" id="github-repos-summary">Loading…</span>
+                    </div>
+                </div>
+                <div class="github-repos-stage">
+                    <div class="github-repos-skeleton" aria-hidden="true">
+                        <span></span><span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                    <div class="github-repos-grid" id="github-repos-grid"></div>
+                    <div class="leetcode-error-state" id="github-repos-error" hidden>
+                        <p class="leetcode-error-msg" id="github-repos-error-msg">Unable to load public repositories right now.</p>
+                        <button type="button" class="leetcode-retry-btn" id="github-repos-retry">Retry</button>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
     <div class="leetcode-card" role="group" aria-roledescription="slide" aria-label="Code360 profile" aria-hidden="true">
@@ -613,6 +801,7 @@
         <button class="leetcode-carousel-nav prev" type="button" aria-label="Previous profile">‹</button>
         <div class="leetcode-carousel-dots" aria-label="Choose a profile">
             <button type="button" class="active" aria-label="Show LeetCode profile" aria-current="true"></button>
+            <button type="button" aria-label="Show GitHub profile"></button>
             <button type="button" aria-label="Show Code360 profile"></button>
             <button type="button" aria-label="Show CodeChef profile"></button>
         </div>

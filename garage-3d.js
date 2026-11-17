@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { PostPipeline } from './garage-post.js';
+import {
+    HALL, SPOT_ANCHORS, createTextures, createMaterials, buildStudioEnvironmentScene,
+    buildHall, createLightShafts, prepareDeskModel
+} from './garage-studio.js';
 
 (function initRealistic3DGarage() {
     const canvas = document.getElementById('garage-3d-canvas');
@@ -11,6 +15,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         ready: false,
         cars: [],
         errors: [],
+        desk: { loaded: false, size: null, position: null, minY: null },
+        quality: 'high',
         audio: {
             unlocked: false,
             activeBay: -1,
@@ -25,168 +31,237 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     try {
         renderer = new THREE.WebGLRenderer({
             canvas,
-            antialias: true,
+            antialias: false,            // anti-aliasing is handled by the post pipeline (FXAA on a supersampled buffer)
             powerPreference: 'high-performance',
-            alpha: false
+            alpha: false,
+            stencil: false
         });
     } catch (err) {
         status.errors.push('WebGLRenderer init failed: ' + err.message);
         return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    const params = new URLSearchParams(location.search);
+    const forcedQuality = params.get('gq');
+    const isCoarsePointer = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    // Quality tiers (the governor steps down when the frame time stays high; never steps back up to avoid flicker)
+    const dpr = window.devicePixelRatio || 1;
+    const TIERS = [
+        { name: 'low', pr: Math.min(dpr, 0.85), ao: false, bloom: false, reflect: 0.38 },
+        { name: 'medium', pr: Math.min(dpr, 1.0), ao: false, bloom: true, reflect: 0.54 },
+        { name: 'high', pr: Math.min(dpr, 1.5), ao: true, bloom: true, reflect: 0.72 }
+    ];
+    let tierIndex = isCoarsePointer ? 1 : 2;
+    if (forcedQuality) {
+        const forced = TIERS.findIndex(t => t.name === forcedQuality);
+        if (forced >= 0) tierIndex = forced;
+    }
+    const governorEnabled = !forcedQuality;
+
+    renderer.setPixelRatio(TIERS[tierIndex].pr);
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.36;
+    renderer.toneMapping = THREE.NoToneMapping;       // tone mapping + grading happen in the HDR post pipeline
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = false;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;            // the desk is static: shadow maps are rendered once (on demand)
+
+    let post = null;
+    try {
+        post = new PostPipeline(renderer);
+    } catch (err) {
+        status.errors.push('Post pipeline unavailable, using direct rendering: ' + err.message);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+    }
 
     const scene = new THREE.Scene();
-    const initialBg = new THREE.Color(0x10131a);
+    const initialBg = new THREE.Color(0x05070a);
     scene.background = initialBg.clone();
-    scene.fog = new THREE.FogExp2(0x10131a, 0.0028);
+    scene.fog = new THREE.FogExp2(0x05070a, 0.015);
 
-    // Realistic PBR studio IBL reflections from RoomEnvironment
+    // Studio image-based lighting: long LED strips + softboxes (gives car paint & chrome long clean highlights)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    pmremGenerator.compileEquirectangularShader();
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const envScene = buildStudioEnvironmentScene();
+    const envTex = pmremGenerator.fromScene(envScene, 0.035).texture;
     scene.environment = envTex;
+    envScene.traverse(o => {
+        if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); }
+    });
+    pmremGenerator.dispose();
 
     const camera = new THREE.PerspectiveCamera(
-        42,
+        40,
         window.innerWidth / Math.max(1, window.innerHeight),
-        0.1,
-        160
+        0.12,
+        120
     );
 
-    // Streamlined 5-light Automotive Studio Gallery Rig + RoomEnvironment IBL (high FPS)
-    const ambientLight = new THREE.AmbientLight(0xf4f7ff, 1.28);
+    // ---------------------------------------------------------------------
+    // Cinematic lighting rig
+    // ---------------------------------------------------------------------
+    const ambientLight = new THREE.AmbientLight(0x9fb4d6, 0.08);
     scene.add(ambientLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xf4f8ff, 0x141822, 1.75);
+    const hemiLight = new THREE.HemisphereLight(0xcfe0ff, 0x040608, 0.30);
     hemiLight.position.set(0, 18, 0);
     scene.add(hemiLight);
 
-    // Primary Studio Softbox Key Light (tracks active vehicle; soft contact shadows used on plinths)
-    const keyLight = new THREE.DirectionalLight(0xfffaf2, 3.6);
+    // Studio key + cool fill follow the camera focus (no shadow cost)
+    const keyLight = new THREE.DirectionalLight(0xfff3e2, 0.45);
     keyLight.position.set(6, 12, 9);
     keyLight.castShadow = false;
     scene.add(keyLight);
     scene.add(keyLight.target);
 
-    // Cool Studio Fill Light (sculpts body lines & wheel arches)
-    const fillLight = new THREE.DirectionalLight(0xdbeafe, 2.0);
+    const fillLight = new THREE.DirectionalLight(0xaecbff, 0.38);
     fillLight.position.set(-8, 5.5, 6);
     scene.add(fillLight);
     scene.add(fillLight.target);
 
-    // Static Overhead Gallery Light (illuminates the entire down-gallery vehicle lineup)
-    const galleryLight = new THREE.DirectionalLight(0xf0f6ff, 1.45);
-    galleryLight.position.set(0, 14, -15);
-    galleryLight.target.position.set(0, 0, -22);
-    scene.add(galleryLight);
-    scene.add(galleryLight.target);
+    // Soft focused spotlights on the desk. The key light renders a high-quality static shadow map.
+    const deskKey = new THREE.SpotLight(0xfff0dc, 250, 18, 0.36, 0.92, 2);
+    deskKey.position.copy(SPOT_ANCHORS.key);
+    deskKey.target.position.copy(SPOT_ANCHORS.target);
+    deskKey.castShadow = true;
+    deskKey.shadow.mapSize.set(2048, 2048);
+    deskKey.shadow.camera.near = 2.0;
+    deskKey.shadow.camera.far = 13;
+    deskKey.shadow.bias = -0.0002;
+    deskKey.shadow.normalBias = 0.015;
+    deskKey.shadow.radius = 2.5;
+    scene.add(deskKey, deskKey.target);
 
-    // Procedural wet-epoxy concrete floor texture (subtle grid + micro-roughness)
-    function createShowroomFloorTextures() {
-        const colorCanvas = document.createElement('canvas');
-        colorCanvas.width = 1024;
-        colorCanvas.height = 1024;
-        const cctx = colorCanvas.getContext('2d');
+    const deskTop = new THREE.SpotLight(0xf3f7ff, 95, 18, 0.44, 1.0, 2);
+    deskTop.position.copy(SPOT_ANCHORS.top);
+    deskTop.target.position.copy(SPOT_ANCHORS.target);
+    scene.add(deskTop, deskTop.target);
 
-        cctx.fillStyle = '#12151c';
-        cctx.fillRect(0, 0, 1024, 1024);
+    // Cool-blue rim light carves the desk silhouette out of the dark
+    const deskRim = new THREE.SpotLight(0x6fb0ff, 165, 20, 0.5, 1.0, 2);
+    deskRim.position.copy(SPOT_ANCHORS.rim);
+    deskRim.target.position.set(0, 0.7, 0);
+    scene.add(deskRim, deskRim.target);
 
-        cctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
-        cctx.lineWidth = 2;
-        for (let i = 0; i <= 1024; i += 128) {
-            cctx.beginPath();
-            cctx.moveTo(i, 0);
-            cctx.lineTo(i, 1024);
-            cctx.stroke();
-            cctx.beginPath();
-            cctx.moveTo(0, i);
-            cctx.lineTo(1024, i);
-            cctx.stroke();
+    // Warm practical glow from the desk lamp bulb (positioned once the desk is loaded)
+    const lampLight = new THREE.PointLight(0xffb36b, 0, 3.4, 2);
+    scene.add(lampLight);
+
+    // Overhead spot that follows the active vehicle bay
+    const bayLight = new THREE.SpotLight(0xf2f6ff, 340, 24, 0.52, 0.92, 2);
+    bayLight.position.set(0, 8, 0);
+    scene.add(bayLight, bayLight.target);
+
+    // ---------------------------------------------------------------------
+    // Procedural PBR textures + materials
+    // ---------------------------------------------------------------------
+    const tex = createTextures(maxAniso);
+    const M = createMaterials(tex);
+
+    // ---------------------------------------------------------------------
+    // Planar reflection buffer (HDR, mip-mapped, depth aware) for the polished epoxy
+    // ---------------------------------------------------------------------
+    const reflectCam = camera.clone();
+    const reflectUniforms = {
+        uReflectMap: { value: null },
+        uReflectDepth: { value: null },
+        uReflectRes: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
+        uReflectSize: { value: new THREE.Vector2(512, 288) },
+        uNear: { value: camera.near },
+        uFar: { value: camera.far }
+    };
+    let reflectRT = null;
+    function buildReflectTarget() {
+        const base = new THREE.Vector2();
+        renderer.getDrawingBufferSize(base);
+        const s = TIERS[tierIndex].reflect;
+        const w = Math.min(1280, Math.max(256, Math.round(base.x * s)));
+        const h = Math.min(720, Math.max(144, Math.round(base.y * s)));
+        if (reflectRT) {
+            reflectRT.depthTexture.dispose();
+            reflectRT.dispose();
         }
-
-        for (let i = 0; i < 3000; i++) {
-            const x = Math.random() * 1024;
-            const y = Math.random() * 1024;
-            const a = Math.random() * 0.035;
-            cctx.fillStyle = `rgba(210, 225, 255, ${a})`;
-            cctx.fillRect(x, y, 2, 2);
-        }
-
-        const colorTex = new THREE.CanvasTexture(colorCanvas);
-        colorTex.wrapS = THREE.RepeatWrapping;
-        colorTex.wrapT = THREE.RepeatWrapping;
-        colorTex.repeat.set(14, 14);
-        colorTex.colorSpace = THREE.SRGBColorSpace;
-        return colorTex;
+        const depth = new THREE.DepthTexture(w, h);
+        depth.type = THREE.UnsignedIntType;
+        reflectRT = new THREE.WebGLRenderTarget(w, h, {
+            type: THREE.HalfFloatType,
+            format: THREE.RGBAFormat,
+            minFilter: THREE.LinearMipmapLinearFilter,
+            magFilter: THREE.LinearFilter,
+            generateMipmaps: true,
+            depthBuffer: true,
+            depthTexture: depth
+        });
+        reflectUniforms.uReflectMap.value = reflectRT.texture;
+        reflectUniforms.uReflectDepth.value = depth;
+        reflectUniforms.uReflectSize.value.set(w, h);
+        reflectUniforms.uReflectRes.value.set(post ? post.width : base.x, post ? post.height : base.y);
     }
 
-    // Real-time glossy planar floor reflection buffer (5-tap satin blur + Fresnel grazing curve)
-    const getReflectDims = () => ({
-        w: Math.min(640, Math.max(320, Math.round(window.innerWidth * 0.45))),
-        h: Math.min(360, Math.max(180, Math.round(window.innerHeight * 0.45)))
-    });
-    const initReflectDims = getReflectDims();
-    const reflectRT = new THREE.WebGLRenderTarget(initReflectDims.w, initReflectDims.h, {
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        format: THREE.RGBAFormat
-    });
-    const reflectCam = camera.clone();
-    const reflectDrawSize = new THREE.Vector2();
-    const reflectUniforms = {
-        uReflectMap: { value: reflectRT.texture },
-        uReflectRes: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
-        uReflectTexel: { value: new THREE.Vector2(1 / initReflectDims.w, 1 / initReflectDims.h) }
-    };
-
-    function applyGlossyFloorReflection(mat, strength, customProgramKey) {
+    /**
+     * Injects a physically-motivated planar reflection into a MeshStandard/Physical material:
+     *  - Schlick Fresnel (stronger at grazing angles, subtle straight down)
+     *  - contact-hardening blur: reflection sharpness depends on the distance between the floor and the reflected object
+     *  - roughness-driven vertical streaking and micro-normal distortion (no perfect mirror)
+     */
+    function applyPlanarReflection(mat, { strength = 0.95, f0 = 0.085, blurBase = 0.0042, blurTravel = 0.0026, distort = 0.045, key }) {
         mat.onBeforeCompile = shader => {
-            shader.uniforms.uReflectMap = reflectUniforms.uReflectMap;
-            shader.uniforms.uReflectRes = reflectUniforms.uReflectRes;
-            shader.uniforms.uReflectTexel = reflectUniforms.uReflectTexel;
+            Object.keys(reflectUniforms).forEach(k => { shader.uniforms[k] = reflectUniforms[k]; });
             shader.fragmentShader =
-                'uniform sampler2D uReflectMap;\nuniform vec2 uReflectRes;\nuniform vec2 uReflectTexel;\n' +
+                'uniform sampler2D uReflectMap;\nuniform sampler2D uReflectDepth;\nuniform vec2 uReflectRes;\nuniform vec2 uReflectSize;\nuniform float uNear;\nuniform float uFar;\n' +
                 shader.fragmentShader.replace(
                     '#include <opaque_fragment>',
-                    `vec2 refScreenUV = gl_FragCoord.xy / max(uReflectRes, vec2(1.0));
-                    vec2 refUV = vec2(refScreenUV.x, 1.0 - refScreenUV.y);
-                    vec2 texelStep = uReflectTexel * 1.4;
-                    vec3 reflSample = texture2D(uReflectMap, clamp(refUV, 0.002, 0.998)).rgb * 0.40;
-                    reflSample += texture2D(uReflectMap, clamp(refUV + vec2(texelStep.x, 0.0), 0.002, 0.998)).rgb * 0.15;
-                    reflSample += texture2D(uReflectMap, clamp(refUV - vec2(texelStep.x, 0.0), 0.002, 0.998)).rgb * 0.15;
-                    reflSample += texture2D(uReflectMap, clamp(refUV + vec2(0.0, texelStep.y), 0.002, 0.998)).rgb * 0.15;
-                    reflSample += texture2D(uReflectMap, clamp(refUV - vec2(0.0, texelStep.y), 0.002, 0.998)).rgb * 0.15;
-                    float ndv = clamp(dot(normalize(geometryNormal), normalize(geometryViewDir)), 0.0, 1.0);
-                    float fresnelMix = ${strength.toFixed(2)} + 0.30 * pow(1.0 - ndv, 2.6);
-                    outgoingLight += reflSample * fresnelMix;
+                    `
+                    {
+                        vec2 pSuv = gl_FragCoord.xy / uReflectRes;
+                        vec2 pRuv = vec2(pSuv.x, 1.0 - pSuv.y);
+                        vec3 pDn = normal - nonPerturbedNormal;
+                        pRuv += vec2(pDn.x, -pDn.y) * ${distort.toFixed(3)};
+                        pRuv = clamp(pRuv, vec2(0.004), vec2(0.996));
+                        float pZf = vViewPosition.z;
+                        float pDr = texture2D(uReflectDepth, pRuv).x;
+                        float pZr = -perspectiveDepthToViewZ(pDr, uNear, uFar);
+                        float pTravel = pDr >= 0.9999 ? 14.0 : clamp(pZr - pZf, 0.0, 14.0);
+                        float pSpread = ${blurBase.toFixed(4)} * (0.30 + roughnessFactor * 3.0) + pTravel * ${blurTravel.toFixed(4)};
+                        float pLod = clamp(log2(max(pSpread * uReflectSize.y, 1.0)), 0.0, 5.5);
+                        float pAspect = uReflectSize.x / uReflectSize.y;
+                        float pIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                        float pJitter = (pIgn - 0.5) * 0.25;
+                        vec3 pRefl = vec3(0.0);
+                        float pW = 0.0;
+                        for (int i = -4; i <= 4; i++) {
+                            float fi = float(i) + pJitter;
+                            float w = exp(-fi * fi * 0.16);
+                            vec2 o = vec2(fi * 0.14 / pAspect, fi * 0.54) * pSpread;
+                            pRefl += textureLod(uReflectMap, clamp(pRuv + o, vec2(0.003), vec2(0.997)), pLod).rgb * w;
+                            pW += w;
+                        }
+                        pRefl /= pW;
+                        float pNdv = clamp(dot(normalize(nonPerturbedNormal), normalize(geometryViewDir)), 0.0, 1.0);
+                        float pF = ${f0.toFixed(3)} + (1.0 - ${f0.toFixed(3)}) * pow(1.0 - pNdv, 3.6);
+                        float pAtt = 1.0 / (1.0 + pTravel * 0.022);
+                        float pK = clamp(pF * ${strength.toFixed(3)}, 0.0, 0.90);
+                        outgoingLight = outgoingLight * (1.0 - pK) + pRefl * pK * pAtt;
+                    }
                     #include <opaque_fragment>`
                 );
         };
-        mat.customProgramCacheKey = () => customProgramKey;
+        mat.customProgramCacheKey = () => key;
     }
 
-    const floorMat = new THREE.MeshStandardMaterial({
-        map: createShowroomFloorTextures(),
-        color: 0x141822,
-        metalness: 0.38,
-        roughness: 0.18,
-        envMapIntensity: 1.35
-    });
-    applyGlossyFloorReflection(floorMat, 0.28, 'floor-reflect-v1');
+    applyPlanarReflection(M.floor, { strength: 1.0, f0: 0.085, key: 'floor-planar-v4' });
+    M.floor.color.set(0xffffff);
 
-    const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), floorMat);
+    const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(HALL.half * 2 + 1.2, HALL.half * 2 + 1.2), M.floor);
     floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.receiveShadow = true;
     floorMesh.matrixAutoUpdate = false;
     floorMesh.updateMatrix();
     scene.add(floorMesh);
 
-    // Subtle radial shadow + glow decal helper for each car bay
+    // Soft radial helpers for each vehicle bay
     function createFloorGlowTexture() {
         const c = document.createElement('canvas');
         c.width = 256;
@@ -208,9 +283,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         c.height = 256;
         const g = c.getContext('2d');
         const grad = g.createRadialGradient(128, 128, 12, 128, 128, 126);
-        grad.addColorStop(0, 'rgba(0,0,0,0.82)');
-        grad.addColorStop(0.5, 'rgba(0,0,0,0.48)');
-        grad.addColorStop(0.82, 'rgba(0,0,0,0.14)');
+        grad.addColorStop(0, 'rgba(0,0,0,0.9)');
+        grad.addColorStop(0.5, 'rgba(0,0,0,0.55)');
+        grad.addColorStop(0.82, 'rgba(0,0,0,0.16)');
         grad.addColorStop(1, 'rgba(0,0,0,0)');
         g.fillStyle = grad;
         g.fillRect(0, 0, 256, 256);
@@ -224,13 +299,20 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         polygonOffsetFactor: -1
     });
 
-    // Actual 3D car & motorcycle assets in C:\Users\rupay\OneDrive\Desktop\Projects\Portfolio\cars
-    // Plus dedicated non-overlapping audio tracks in C:\Users\rupay\OneDrive\Desktop\Projects\Portfolio\audios
+    // ---------------------------------------------------------------------
+    // Vehicle bays: arranged on a ring around the centred desk.
+    // Actual 3D car & motorcycle assets in /cars, matching engine audio in /audios
+    // ---------------------------------------------------------------------
+    const BAY_RING_START = Math.PI * (154 / 180);
+    const BAY_COUNT = 7;
+    const ringPos = (i) => {
+        const phi = BAY_RING_START + (i * Math.PI * 2) / BAY_COUNT;
+        return { phi, pos: new THREE.Vector3(Math.sin(phi) * HALL.ringRadius, 0, Math.cos(phi) * HALL.ringRadius) };
+    };
     const CAR_BAYS = [
         {
             name: '1962 Ferrari 250 GTO',
             url: 'cars/1962_ferrari_250_gto.glb',
-            pos: new THREE.Vector3(-0.3, 0, 0.6),
             bayYaw: 0.48,
             targetLength: 4.55,
             plinthRadius: 2.65,
@@ -243,7 +325,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         {
             name: '2026 Zenvo Aurora Tur',
             url: 'cars/2026_zenvo_aurora_tur.glb',
-            pos: new THREE.Vector3(-4.8, 0, -4.5),
             bayYaw: 0.52,
             targetLength: 4.85,
             plinthRadius: 2.65,
@@ -256,7 +337,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         {
             name: 'SHC MC Concept',
             url: 'cars/shc_mc_free_promotion_car.glb',
-            pos: new THREE.Vector3(-0.8, 0, -9.0),
             bayYaw: -0.48,
             targetLength: 4.75,
             plinthRadius: 2.65,
@@ -269,7 +349,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         {
             name: 'Sports Bike',
             url: 'cars/sports_bike.glb',
-            pos: new THREE.Vector3(-6.0, 0, -13.0),
             bayYaw: 0.60,
             targetLength: 2.55,
             plinthRadius: 1.90,
@@ -282,7 +361,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         {
             name: 'Royal Enfield',
             url: 'cars/bike_-_royal_enfield.glb',
-            pos: new THREE.Vector3(-2.1, 0, -16.8),
             bayYaw: -0.52,
             targetLength: 2.65,
             plinthRadius: 1.90,
@@ -295,7 +373,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         {
             name: 'Lightning McQueen',
             url: 'cars/pixar_cars_series_lightning_mcqueen.glb',
-            pos: new THREE.Vector3(-7.4, 0, -21.8),
             bayYaw: 0.48,
             targetLength: 4.65,
             plinthRadius: 2.65,
@@ -308,7 +385,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         {
             name: '2026 Red Bull RB22',
             url: 'cars/2026_redbull_rb22.glb',
-            pos: new THREE.Vector3(-3.6, 0, -27.5),
             bayYaw: 0.38,
             targetLength: 5.45,
             plinthRadius: 2.95,
@@ -319,43 +395,44 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             audioRate: 1.18
         }
     ];
+    CAR_BAYS.forEach((bay, i) => {
+        const rp = ringPos(i);
+        bay.pos = rp.pos;
+        bay.phi = rp.phi;
+        // direction from the bay toward the desk (camera sits on this side, looking outward at the vehicle)
+        bay.inward = new THREE.Vector3(-Math.sin(rp.phi), 0, -Math.cos(rp.phi));
+        bay.inwardAngle = Math.atan2(bay.inward.x, bay.inward.z);
+    });
 
-    // Build sleek automotive photography studio turntables & overhead diffused softboxes
-    const plinthMat = new THREE.MeshStandardMaterial({
-        color: 0x151820,
-        metalness: 0.72,
-        roughness: 0.26
+    // Sleek smoked-obsidian reflective turntables + overhead diffused softboxes
+    const plinthMat = new THREE.MeshStandardMaterial({ color: 0x14171c, metalness: 0.78, roughness: 0.3, envMapIntensity: 0.85 });
+    const turntableMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0a0d12, metalness: 0.18, roughness: 0.14, clearcoat: 0.65, clearcoatRoughness: 0.07, envMapIntensity: 0.18
     });
-    const turntableMat = new THREE.MeshStandardMaterial({
-        color: 0x0f131b,
-        metalness: 0.78,
-        roughness: 0.14,
-        envMapIntensity: 1.45
-    });
-    applyGlossyFloorReflection(turntableMat, 0.34, 'turntable-reflect-v1');
-    const softboxDiffuserMat = new THREE.MeshBasicMaterial({ color: 0xf6f9ff });
+    applyPlanarReflection(turntableMat, { strength: 0.9, f0: 0.085, distort: 0.0, key: 'turntable-planar-v4' });
+    const softboxDiffuserMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xf6f9ff).multiplyScalar(3.2) });
+    const cableGeo = new THREE.BoxGeometry(0.014, 3.4, 0.014);
 
     const bayDecor = CAR_BAYS.map((bay) => {
         const group = new THREE.Group();
         group.position.copy(bay.pos);
+        group.rotation.y = bay.phi + Math.PI;   // local -Z points away from the desk (toward the wall)
 
         const pRad = bay.plinthRadius || 3.05;
-        // Sleek smoked-obsidian reflective studio turntable plinth
         const plinth = new THREE.Mesh(new THREE.CylinderGeometry(pRad, pRad + 0.07, 0.04, 72), turntableMat);
         plinth.position.y = 0.02;
         plinth.matrixAutoUpdate = false;
         plinth.updateMatrix();
         group.add(plinth);
 
-        // Delicate hairline accent ring around the turntable
-        const ringGeo = new THREE.RingGeometry(pRad + 0.02, pRad + 0.06, 72);
+        // Delicate hairline accent ring around the turntable (HDR so it blooms softly)
         const ringMat = new THREE.MeshBasicMaterial({
-            color: bay.fallbackHex,
+            color: new THREE.Color(bay.fallbackHex).multiplyScalar(1.6),
             side: THREE.DoubleSide,
             transparent: true,
-            opacity: 0.82
+            opacity: 0.9
         });
-        const ring = new THREE.Mesh(ringGeo, ringMat);
+        const ring = new THREE.Mesh(new THREE.RingGeometry(pRad + 0.02, pRad + 0.06, 96), ringMat);
         ring.rotation.x = -Math.PI / 2;
         ring.position.y = 0.042;
         ring.matrixAutoUpdate = false;
@@ -367,7 +444,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             map: glowTex,
             color: bay.fallbackHex,
             transparent: true,
-            opacity: 0.22,
+            opacity: 0.2,
             depthWrite: false,
             blending: THREE.AdditiveBlending
         });
@@ -378,7 +455,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         pool.updateMatrix();
         group.add(pool);
 
-        // Suspended Overhead Studio Diffused Lightbox Panel (reflects cleanly on vehicle body & tank)
+        // Suspended overhead diffused lightbox panel (reflects cleanly on vehicle body & tank)
         const sbW = pRad < 2.5 ? 2.9 : 4.4;
         const sbL = pRad < 2.5 ? 4.0 : 6.2;
         const softboxHousing = new THREE.Mesh(new THREE.BoxGeometry(sbW, 0.12, sbL), plinthMat);
@@ -394,13 +471,40 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         softboxPanel.updateMatrix();
         group.add(softboxPanel);
 
-        // Subtle vertical studio rim light strip behind the bay
-        const portalMat = new THREE.MeshBasicMaterial({ color: bay.fallbackHex, transparent: true, opacity: 0.72 });
-        const topBar = new THREE.Mesh(new THREE.BoxGeometry(sbW + 1.2, 0.045, 0.045), portalMat);
-        topBar.position.set(0, 4.1, -3.5);
+        [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
+            const cable = new THREE.Mesh(cableGeo, M.darkSteel);
+            cable.position.set(sx * (sbW / 2 - 0.15), 7.15, sz * (sbL / 2 - 0.15));
+            cable.matrixAutoUpdate = false;
+            cable.updateMatrix();
+            group.add(cable);
+        });
+
+        // Architectural studio monolith portal behind the bay with recessed accent LED strip
+        const portalMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(bay.fallbackHex).multiplyScalar(1.6), transparent: true, opacity: 0.88 });
+        const gateW = sbW + 1.2;
+        const gateZ = -(pRad + 1.25);
+        const topBeam = new THREE.Mesh(new THREE.BoxGeometry(gateW + 0.36, 0.20, 0.24), plinthMat);
+        topBeam.position.set(0, 4.25, gateZ);
+        topBeam.matrixAutoUpdate = false;
+        topBeam.updateMatrix();
+        group.add(topBeam);
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(gateW, 0.032, 0.04), portalMat);
+        topBar.position.set(0, 4.14, gateZ + 0.11);
         topBar.matrixAutoUpdate = false;
         topBar.updateMatrix();
         group.add(topBar);
+        [-1, 1].forEach(s => {
+            const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.25, 0.26), plinthMat);
+            pillar.position.set(s * (gateW / 2 + 0.07), 2.125, gateZ);
+            pillar.matrixAutoUpdate = false;
+            pillar.updateMatrix();
+            group.add(pillar);
+            const blade = new THREE.Mesh(new THREE.BoxGeometry(0.032, 4.12, 0.04), portalMat);
+            blade.position.set(s * (gateW / 2 - 0.02), 2.06, gateZ + 0.12);
+            blade.matrixAutoUpdate = false;
+            blade.updateMatrix();
+            group.add(blade);
+        });
 
         // Car/bike holder wrapper (rotates smoothly on top of plinth)
         const carHolder = new THREE.Group();
@@ -420,62 +524,22 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         group.add(carHolder);
 
         scene.add(group);
-        return { group, plinth, pool, contactShadow, carHolder, ringMat, poolMat, portalMat, lodMeshes: [], currentLod: -1 };
+        return { group, plinth, pool, contactShadow, carHolder, ringMat, poolMat, portalMat, lodMeshes: [], currentLod: -1, turntableYaw: bay.bayYaw, turnSpeed: 0 };
     });
 
-    // Architectural Garage House Interior (Walls, Steel Columns, Roof Trusses & Overhead Light Strips)
-    const garageHouse = new THREE.Group();
-    const wallMat = new THREE.MeshStandardMaterial({
-        color: 0x0d1118,
-        metalness: 0.45,
-        roughness: 0.65
-    });
-    const steelMat = new THREE.MeshStandardMaterial({
-        color: 0x1a202c,
-        metalness: 0.78,
-        roughness: 0.34
-    });
-    const ceilingLightMat = new THREE.MeshBasicMaterial({ color: 0xeaf4ff });
+    // ---------------------------------------------------------------------
+    // Architecture, equipment, accessories (merged static geometry)
+    // ---------------------------------------------------------------------
+    const hall = buildHall(M, CAR_BAYS.map(b => ({ phi: b.phi, plinthRadius: b.plinthRadius })));
+    scene.add(hall.root);
 
-    // Left & Right Interior Garage Walls + Back Wall
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 11, 64), wallMat);
-    leftWall.position.set(-16.5, 5.5, -20);
-    garageHouse.add(leftWall);
+    // Light shafts from the desk spotlights
+    const shafts = createLightShafts([SPOT_ANCHORS.key, SPOT_ANCHORS.top], SPOT_ANCHORS.target);
+    scene.add(shafts.group);
 
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 11, 64), wallMat);
-    rightWall.position.set(16.5, 5.5, -20);
-    garageHouse.add(rightWall);
-
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(33.4, 11, 0.4), wallMat);
-    backWall.position.set(0, 5.5, -52);
-    garageHouse.add(backWall);
-
-    // Steel Columns, Roof Trusses & Overhead Light Bars along the studio house
-    for (let z = 6; z >= -50; z -= 8) {
-        [-16.1, 16.1].forEach(x => {
-            const col = new THREE.Mesh(new THREE.BoxGeometry(0.48, 10.6, 0.48), steelMat);
-            col.position.set(x, 5.3, z);
-            garageHouse.add(col);
-        });
-        const truss = new THREE.Mesh(new THREE.BoxGeometry(33, 0.35, 0.35), steelMat);
-        truss.position.set(0, 10.4, z);
-        garageHouse.add(truss);
-
-        const lightBarL = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 0.22), ceilingLightMat);
-        lightBarL.position.set(-6.5, 10.16, z);
-        garageHouse.add(lightBarL);
-
-        const lightBarR = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 0.22), ceilingLightMat);
-        lightBarR.position.set(6.5, 10.16, z);
-        garageHouse.add(lightBarR);
-    }
-    garageHouse.traverse(obj => {
-        obj.matrixAutoUpdate = false;
-        obj.updateMatrix();
-    });
-    scene.add(garageHouse);
-
-    // Mounted & Moving 3D Car Photo Frames inside the Garage House (using all car photos from cars/)
+    // ---------------------------------------------------------------------
+    // Gallery frames hung flush on the walls (gently drifting + bobbing, no popping)
+    // ---------------------------------------------------------------------
     const CAR_PHOTO_FILES = [
         'cars/download.jpeg',
         'cars/images.jpeg',
@@ -491,60 +555,119 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         'cars/images12.jpeg'
     ];
     const texLoader = new THREE.TextureLoader();
-    const frameBorderMat = new THREE.MeshBasicMaterial({ color: 0x38a8ff });
-    const frameBackingMat = new THREE.MeshStandardMaterial({ color: 0x070a10, metalness: 0.6, roughness: 0.4 });
+    const frameBorderMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, metalness: 0.85, roughness: 0.28, envMapIntensity: 1.1 });
+    const frameBackingMat = new THREE.MeshStandardMaterial({ color: 0x07090d, metalness: 0.7, roughness: 0.35 });
+    const frameGeos = {
+        backing: new THREE.BoxGeometry(3.4, 2.1, 0.07),
+        border: new THREE.BoxGeometry(3.54, 2.24, 0.04),
+        photo: new THREE.PlaneGeometry(3.26, 1.96)
+    };
     const wallPhotoFrames = [];
-
+    const wallDefs = [
+        { n: new THREE.Vector3(0, 0, 1), t: new THREE.Vector3(1, 0, 0), ry: 0, p: new THREE.Vector3(0, 0, -HALL.half) },
+        { n: new THREE.Vector3(-1, 0, 0), t: new THREE.Vector3(0, 0, 1), ry: -Math.PI / 2, p: new THREE.Vector3(HALL.half, 0, 0) },
+        { n: new THREE.Vector3(0, 0, -1), t: new THREE.Vector3(-1, 0, 0), ry: Math.PI, p: new THREE.Vector3(0, 0, HALL.half) },
+        { n: new THREE.Vector3(1, 0, 0), t: new THREE.Vector3(0, 0, -1), ry: Math.PI / 2, p: new THREE.Vector3(-HALL.half, 0, 0) }
+    ];
+    const slotOffsets = [-11.5, 0, 11.5];
     CAR_PHOTO_FILES.forEach((url, idx) => {
-        const isLeft = idx % 2 === 0;
-        const sideSign = isLeft ? -1 : 1;
+        const wall = wallDefs[idx % 4];
+        const slot = slotOffsets[Math.floor(idx / 4)];
         const frameGroup = new THREE.Group();
 
-        // Backing & Glowing Neon Border Frame (no text)
-        const backing = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.35, 0.12), frameBackingMat);
-        frameGroup.add(backing);
-
-        const border = new THREE.Mesh(new THREE.BoxGeometry(3.96, 2.50, 0.06), frameBorderMat);
-        border.position.z = -0.02;
+        frameGroup.add(new THREE.Mesh(frameGeos.backing, frameBackingMat));
+        const border = new THREE.Mesh(frameGeos.border, frameBorderMat);
+        border.position.z = -0.025;
         frameGroup.add(border);
 
-        const photoMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-        texLoader.load(url, tex => {
-            tex.colorSpace = THREE.SRGBColorSpace;
-            photoMat.map = tex;
+        const photoMat = new THREE.MeshBasicMaterial({ color: 0xd9dde4 });
+        texLoader.load(url, t => {
+            t.colorSpace = THREE.SRGBColorSpace;
+            t.anisotropy = Math.min(4, maxAniso);
+            photoMat.map = t;
             photoMat.needsUpdate = true;
         });
-        const photoPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.64, 2.18), photoMat);
-        photoPlane.position.z = 0.07;
+        const photoPlane = new THREE.Mesh(frameGeos.photo, photoMat);
+        photoPlane.position.z = 0.04;
         frameGroup.add(photoPlane);
 
-        // Angle slightly inward along the left & right garage walls
-        const baseZ = 4 - idx * 4.5;
-        frameGroup.position.set(sideSign * 14.8, 3.35, baseZ);
-        frameGroup.rotation.y = isLeft ? Math.PI * 0.42 : -Math.PI * 0.42;
-
+        const base = wall.p.clone().addScaledVector(wall.n, 0.34).addScaledVector(wall.t, slot);
+        base.y = 5.45;
+        frameGroup.position.copy(base);
+        frameGroup.rotation.y = wall.ry;
         scene.add(frameGroup);
-        wallPhotoFrames.push({ frameGroup, baseZ, idx, sideSign });
+        wallPhotoFrames.push({ frameGroup, base, tangent: wall.t, idx });
     });
 
     // Subtle floating atmospheric dust motes
-    const dustCount = 220;
+    const dustCount = 260;
     const dustPositions = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
-        dustPositions[i * 3] = (Math.random() - 0.5) * 34;
-        dustPositions[i * 3 + 1] = Math.random() * 6.5 + 0.3;
-        dustPositions[i * 3 + 2] = -Math.random() * 52 + 8;
+        dustPositions[i * 3] = (Math.random() - 0.5) * 36;
+        dustPositions[i * 3 + 1] = Math.random() * 7 + 0.3;
+        dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 36;
     }
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
     const dustMat = new THREE.PointsMaterial({
         color: 0xd8ecff,
-        size: 0.055,
+        size: 0.035,
         transparent: true,
-        opacity: 0.36
+        opacity: 0.32,
+        depthWrite: false
     });
     const dustPoints = new THREE.Points(dustGeo, dustMat);
     scene.add(dustPoints);
+
+    // ---------------------------------------------------------------------
+    // Desk (desk_set.glb) state — loaded by loadDeskSet() below
+    // ---------------------------------------------------------------------
+    const deskState = { group: null, info: null, contactShadow: null };
+    const DESK_FOCUS = new THREE.Vector3(0, 0.58, 0);
+    const deskShadowMat = new THREE.MeshBasicMaterial({
+        map: contactShadowMat.map,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1
+    });
+
+    function applyDeskModel(gltf) {
+        const info = prepareDeskModel(gltf, maxAniso);
+        deskState.group = info.group;
+        deskState.info = info;
+        scene.add(info.group);
+
+        // Soft studio contact shadow directly under the centred desk + chair footprint
+        const cs = new THREE.Mesh(new THREE.PlaneGeometry(1.95, 1.85), deskShadowMat);
+        cs.rotation.x = -Math.PI / 2;
+        cs.position.y = 0.002;
+        cs.matrixAutoUpdate = false;
+        cs.updateMatrix();
+        scene.add(cs);
+        deskState.contactShadow = cs;
+
+        // desk lamp bulb -> real warm practical light
+        if (info.bulbCenter) {
+            lampLight.position.copy(info.bulbCenter);
+            lampLight.intensity = 1.25;
+        }
+        DESK_FOCUS.set(0, info.size.y * 0.46, 0);
+        renderer.shadowMap.needsUpdate = true;   // render the static desk shadow map once
+        status.desk = {
+            loaded: true,
+            size: info.size.toArray().map(v => Number(v.toFixed(3))),
+            scaleApplied: Number(info.scale.toFixed(5)),
+            centerXZ: [
+                Number(((info.bounds.min.x + info.bounds.max.x) / 2).toFixed(4)),
+                Number(((info.bounds.min.z + info.bounds.max.z) / 2).toFixed(4))
+            ],
+            minY: Number(info.bounds.min.y.toFixed(5))
+        };
+    }
+
+    // The tail of this module (below) continues with loading, audio, camera and the render loop.
 
     // Extract the car's actual dominant paint color from its loaded GLB materials/textures
     function extractCarPaintColor(root, hints, fallbackHex) {
@@ -622,7 +745,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         const accentLit = isNeutral ? 0.62 : Math.min(0.60, Math.max(0.48, hsl.l));
 
         const accent = new THREE.Color().setHSL(accentHue, accentSat, accentLit);
-        const bg = new THREE.Color().setHSL(accentHue, Math.min(0.26, accentSat * 0.38), 0.075);
+        const bg = new THREE.Color().setHSL(accentHue, Math.min(0.22, accentSat * 0.30), 0.026);
         const hemiSky = new THREE.Color().setHSL(accentHue, Math.min(0.28, accentSat * 0.36), 0.88);
         const floorTint = new THREE.Color().setHSL(accentHue, Math.min(0.24, accentSat * 0.35), 0.16);
 
@@ -769,8 +892,13 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
                                 metalness: 0.38,
                                 envMapIntensity: 1.45
                             });
-                        } else if ('envMapIntensity' in m) {
-                            m.envMapIntensity = 1.45;
+                        } else {
+                            ['map', 'normalMap', 'roughnessMap', 'metalnessMap'].forEach(k => {
+                                if (m[k]) m[k].anisotropy = Math.min(8, maxAniso);
+                            });
+                            if ('envMapIntensity' in m) {
+                                m.envMapIntensity = 1.6;
+                            }
                         }
                         upgradedMats.set(m, res);
                         return res;
@@ -836,9 +964,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
                     }
 
                     // Update bay ring, floor glow & light portal to match this car's paint
-                    decor.ringMat.color.copy(palette.accent);
+                    decor.ringMat.color.copy(palette.accent).multiplyScalar(1.6);
                     decor.poolMat.color.copy(palette.accent);
-                    decor.portalMat.color.copy(palette.accent);
+                    decor.portalMat.color.copy(palette.accent).multiplyScalar(1.8);
 
                     decor.carHolder.add(model);
 
@@ -864,6 +992,24 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         });
     }
 
+    function loadDeskSet() {
+        return new Promise(resolve => {
+            loader.load(
+                'cars/desk_set.glb',
+                gltf => {
+                    applyDeskModel(gltf);
+                    resolve();
+                },
+                undefined,
+                err => {
+                    const msg = err?.message || String(err);
+                    status.errors.push("cars/desk_set.glb: " + msg);
+                    resolve();
+                }
+            );
+        });
+    }
+
     // Defer heavy GLB downloads until the intro video finishes buffering (so video gets 100% bandwidth)
     function waitForIntroVideoBuffered() {
         if (!document.documentElement.classList.contains('intro-active') || window.__INTRO_VIDEO_STATS__?.ready) {
@@ -883,6 +1029,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     // Load Bay 0 first so the hero appears right away, then stagger remaining bays gently
     (async function loadBaysSequentially() {
         await waitForIntroVideoBuffered();
+        await loadDeskSet();
         for (let idx = 0; idx < CAR_BAYS.length; idx++) {
             await loadCarIntoBay(idx);
             if (idx < CAR_BAYS.length - 1) {
@@ -892,6 +1039,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         try {
             renderer.compile(scene, camera);
         } catch (e) {}
+        renderer.shadowMap.needsUpdate = true;
         status.ready = true;
     })();
 
@@ -1013,6 +1161,28 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         }
     }
 
+    const DESK_AUDIO_EXIT_SCROLL = 0.09;
+
+    function stopBayAudio() {
+        if (currentAudioBay < 0) return;
+        const token = ++switchToken;
+        const prevIdx = currentAudioBay;
+        currentAudioBay = -1;
+        status.audio.activeBay = -1;
+        status.audio.activeSrc = null;
+        const prevAudio = bayAudioTracks[prevIdx];
+        if (prevAudio && !prevAudio.paused) {
+            fadeVolume(prevAudio, prevAudio.volume, 0, 180, token, () => {
+                try {
+                    prevAudio.pause();
+                    prevAudio.currentTime = 0;
+                } catch (e) {}
+            });
+        } else {
+            stopAndResetAllTracks(-1);
+        }
+    }
+
     function scheduleBayAudioForScroll() {
         if (!audioUnlocked || isIntroActive()) return;
         if (scrollAudioTimer !== null) {
@@ -1020,9 +1190,15 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         }
         scrollAudioTimer = setTimeout(() => {
             scrollAudioTimer = null;
-            const nearestBay = Math.round(targetScroll * (CAR_BAYS.length - 1));
+            // Stay silent while viewing the central desk hero section
+            if (targetScroll < DESK_AUDIO_EXIT_SCROLL) {
+                stopBayAudio();
+                return;
+            }
+            const tourFrac = (targetScroll - DESK_AUDIO_EXIT_SCROLL) / (1 - DESK_AUDIO_EXIT_SCROLL);
+            const nearestBay = Math.min(CAR_BAYS.length - 1, Math.max(0, Math.round(tourFrac * (CAR_BAYS.length - 1))));
             playBayAudio(nearestBay);
-        }, 120);
+        }, 140);
     }
 
     function unlockAudio() {
@@ -1032,28 +1208,35 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         }
     }
 
-    const clock = new THREE.Clock();
+    let simTime = 0;
     let lastTime = performance.now();
-    let slowFrames = 0;
-    let dprReduced = false;
+
+    function syncScrollTarget() {
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        targetScroll = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+    }
 
     ['pointerdown', 'click', 'touchstart', 'keydown', 'wheel'].forEach(evt => {
         window.addEventListener(evt, unlockAudio, { passive: true, once: true });
     });
     window.addEventListener('intro-finished', () => {
         lastTime = performance.now();
-        slowFrames = 0;
         bayAudioTracks.forEach(a => { a.preload = 'auto'; });
+        syncScrollTarget();
         unlockAudio();
         scheduleBayAudioForScroll();
     });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) lastTime = performance.now();
+    });
 
-    // Smooth camera state (scroll-driven showroom tour + mouse 360° inspection)
+    // Smooth camera state (two-stage damped scroll tour + weighted pointer parallax)
     let pointerX = 0;
     let pointerY = 0;
     let smoothPX = 0;
     let smoothPY = 0;
     let targetScroll = 0;
+    let scrollStage1 = 0;
     let smoothScroll = 0;
 
     window.addEventListener('pointermove', e => {
@@ -1062,34 +1245,68 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     }, { passive: true });
 
     window.addEventListener('scroll', () => {
-        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-        targetScroll = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+        syncScrollTarget();
         scheduleBayAudioForScroll();
     }, { passive: true });
 
-    window.addEventListener('resize', () => {
+
+    function resizeAll() {
         camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
         camera.updateProjectionMatrix();
         renderer.setSize(window.innerWidth, window.innerHeight);
-        const dims = getReflectDims();
-        reflectRT.setSize(dims.w, dims.h);
-        reflectUniforms.uReflectTexel.value.set(1 / dims.w, 1 / dims.h);
+        if (post) {
+            const s = renderer.getDrawingBufferSize(new THREE.Vector2());
+            post.setSize(s.x, s.y);
+        }
+        buildReflectTarget();
+    }
+
+    function applyTier(idx) {
+        tierIndex = idx;
+        const t = TIERS[idx];
+        status.quality = t.name;
+        renderer.setPixelRatio(t.pr);
+        if (post) {
+            post.useAO = t.ao;
+            post.useBloom = t.bloom;
+        }
+        resizeAll();
+    }
+
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+        // debounce: resizing GPU targets every event causes hitching
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(resizeAll, 120);
     });
+
+    applyTier(tierIndex);
 
     // Live interpolated environment colors
     const curBg = new THREE.Color();
     const curAccent = new THREE.Color();
     const curHemiSky = new THREE.Color();
     const curFloorTint = new THREE.Color();
+    const tmpColor = new THREE.Color();
+    const coolBlue = new THREE.Color(0x3aa4ff);
     const lookTarget = new THREE.Vector3();
     const bayFocus = new THREE.Vector3();
     const desiredCamPos = new THREE.Vector3();
-    const camPosSmooth = new THREE.Vector3(2.2, 3.2, 7.5);
-    const lookSmooth = new THREE.Vector3(-0.45, 0.65, -12.5);
+    const heroPos = new THREE.Vector3();
+    const camA = new THREE.Vector3();
+    const camB = new THREE.Vector3();
+    const lookA = new THREE.Vector3();
+    const lookB = new THREE.Vector3();
+    const camPosSmooth = new THREE.Vector3(-3.247, 1.44, 4.746);
+    const lookSmooth = new THREE.Vector3(0.182, 0.636, 0.124);
+    const heroLook = new THREE.Vector3();
+    const bayCamPos = new THREE.Vector3();
+    const bayCamLook = new THREE.Vector3();
+    const smoothstep = t => t * t * (3 - 2 * t);
 
     window.__CHECK_GARAGE_VISIBILITY__ = () => {
         camera.updateMatrixWorld();
-        return CAR_BAYS.map((bay, idx) => {
+        const rows = CAR_BAYS.map((bay, idx) => {
             const ndc = bay.pos.clone().setY(0.8).project(camera);
             return {
                 name: bay.name,
@@ -1102,7 +1319,17 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
                 inFrontAndOnScreen: ndc.z > -1 && ndc.z < 1 && Math.abs(ndc.x) < 0.92 && Math.abs(ndc.y) < 0.92
             };
         });
+        const dn = new THREE.Vector3(0, deskState.info ? deskState.info.size.y * 0.5 : 0.6, 0).project(camera);
+        rows.push({ name: 'desk_set', visible: Boolean(deskState.group), ndc: { x: Number(dn.x.toFixed(2)), y: Number(dn.y.toFixed(2)), z: Number(dn.z.toFixed(2)) }, inFrontAndOnScreen: dn.z > -1 && dn.z < 1 && Math.abs(dn.x) < 0.92 && Math.abs(dn.y) < 0.92 });
+        return rows;
     };
+    // Debug hook: force a camera pose for visual verification
+    window.__GARAGE_DEBUG__ = { camera, scene, renderer, post, setQuality: applyTier, get tier() { return TIERS[tierIndex].name; } };
+
+    // Frame-time governor (steps quality down only; waits until the assets finished loading)
+    let govFrames = 0;
+    let govAccum = 0;
+    let govCooldown = 0;
 
     function animate(now) {
         requestAnimationFrame(animate);
@@ -1110,56 +1337,89 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             lastTime = now;
             return;
         }
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
+        const rawDt = (now - lastTime) * 0.001;
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
         lastTime = now;
-        const elapsed = clock.getElapsedTime();
+        simTime += dt;
+        const elapsed = simTime;
 
-        if (!dprReduced && renderer.getPixelRatio() > 0.75) {
-            slowFrames = dt > 0.045 ? slowFrames + 1 : 0;
-            if (slowFrames >= 4) {
-                dprReduced = true;
-                renderer.setPixelRatio(0.75);
-                renderer.setSize(window.innerWidth, window.innerHeight, false);
+        if (governorEnabled && status.ready && tierIndex > 0) {
+            govCooldown = Math.max(0, govCooldown - rawDt);
+            if (govCooldown <= 0) {
+                govFrames++;
+                govAccum += Math.min(rawDt, 0.25);
+                if (govFrames >= 75) {
+                    const avg = govAccum / govFrames;
+                    govFrames = 0;
+                    govAccum = 0;
+                    if (avg > 0.027) {
+                        applyTier(tierIndex - 1);
+                        govCooldown = 2.0;
+                    }
+                }
             }
         }
 
-        const damp = 1 - Math.exp(-dt * 5.5);
-        smoothPX += (pointerX - smoothPX) * damp;
-        smoothPY += (pointerY - smoothPY) * damp;
-        smoothScroll += (targetScroll - smoothScroll) * damp;
+        // Weighted pointer parallax + two-stage critically damped scroll glide
+        const ptrDamp = 1 - Math.exp(-dt * 3.4);
+        smoothPX += (pointerX - smoothPX) * ptrDamp;
+        smoothPY += (pointerY - smoothPY) * ptrDamp;
+        scrollStage1 += (targetScroll - scrollStage1) * (1 - Math.exp(-dt * 5.8));
+        smoothScroll += (scrollStage1 - smoothScroll) * (1 - Math.exp(-dt * 4.4));
 
-        // Map scroll progress across all 7 vehicle bays
+        // Map scroll progress across all vehicle bays (circular arc around the centred desk)
         const maxIdx = CAR_BAYS.length - 1;
-        const fIdx = smoothScroll * maxIdx;
+        const tourProgress = Math.max(0, (smoothScroll - DESK_AUDIO_EXIT_SCROLL) / (1 - DESK_AUDIO_EXIT_SCROLL));
+        const fIdx = tourProgress * maxIdx;
         const i0 = Math.min(maxIdx, Math.max(0, Math.floor(fIdx)));
         const i1 = Math.min(maxIdx, i0 + 1);
-        const alpha = fIdx - i0;
+        const alpha = smoothstep(fIdx - i0);
         const nearestBay = Math.max(0, Math.min(maxIdx, Math.round(fIdx)));
 
-        // Blend from diagonal Hero Gallery overview (clear of Rubik's Cube) to close-up bay framing on scroll
-        bayFocus.lerpVectors(CAR_BAYS[i0].pos, CAR_BAYS[i1].pos, alpha);
+        // Hero showroom shot (desk centred) blends smoothly into the vehicle tour on scroll
+        const heroBlend = smoothstep(Math.max(0, Math.min(1, 1 - smoothScroll / (DESK_AUDIO_EXIT_SCROLL * 1.4))));
+        const swingAngle = Math.sin(elapsed * 0.24) * 0.18 + smoothPX * 0.42;
 
-        const heroBlend = Math.max(0, 1 - smoothScroll * 4.5);
-        const swingAngle = Math.sin(elapsed * 0.26) * 0.22 + smoothPX * 0.48;
-        const r0 = CAR_BAYS[i0].camRadius || 6.4;
-        const r1 = CAR_BAYS[i1].camRadius || 6.4;
-        const radius = r0 + (r1 - r0) * alpha;
-        const camHeight = (radius < 5.0 ? 1.95 : 2.55) + heroBlend * 0.65 + Math.sin(elapsed * 0.38) * 0.07 - smoothPY * 0.28;
-        const baseCamX = bayFocus.x + Math.sin(swingAngle) * radius;
-        const baseCamZ = bayFocus.z + Math.cos(swingAngle) * radius;
-        desiredCamPos.set(
-            baseCamX * (1 - heroBlend) + (2.2 + smoothPX * 0.8) * heroBlend,
-            camHeight,
-            baseCamZ * (1 - heroBlend) + 7.5 * heroBlend
+        // hero camera: front-left 3/4 view around the centred desk, low angle to showcase glossy floor & ceiling LEDs
+        const heroAz = -0.60 + Math.sin(elapsed * 0.19) * 0.14 + smoothPX * 0.28;
+        const heroR = 5.75 + Math.sin(elapsed * 0.15) * 0.16;
+        heroPos.set(
+            Math.sin(heroAz) * heroR,
+            1.44 + Math.sin(elapsed * 0.28) * 0.045 - smoothPY * 0.14,
+            Math.cos(heroAz) * heroR
         );
-        lookTarget.set(
-            bayFocus.x * (1 - heroBlend) + (-0.45) * heroBlend,
-            0.88 - smoothPY * 0.18 - heroBlend * 0.22,
-            (bayFocus.z - 3.2) * (1 - heroBlend) + (-12.5) * heroBlend
+        // Nudge look target slightly camera-right so the centred desk sits cleanly in the viewport gap on hero load
+        heroLook.set(
+            DESK_FOCUS.x + Math.cos(heroAz) * 0.22,
+            DESK_FOCUS.y + 0.04,
+            DESK_FOCUS.z - Math.sin(heroAz) * 0.22
         );
 
-        camPosSmooth.lerp(desiredCamPos, damp);
-        lookSmooth.lerp(lookTarget, damp);
+        // bay camera: glides smoothly along the circular ring inside the bays, looking outward at each vehicle
+        const b0 = CAR_BAYS[i0];
+        const b1 = CAR_BAYS[i1];
+        const ringPhi = b0.phi + (b1.phi - b0.phi) * alpha;
+        const ringCamR = (b0.camRadius || 6.4) + ((b1.camRadius || 6.4) - (b0.camRadius || 6.4)) * alpha;
+        const bayCamHeight = (ringCamR < 5.0 ? 1.65 : 2.05) + Math.sin(elapsed * 0.34) * 0.055 - smoothPY * 0.22;
+        bayFocus.set(Math.sin(ringPhi) * HALL.ringRadius, 0, Math.cos(ringPhi) * HALL.ringRadius);
+        const inwardAngle = Math.atan2(-Math.sin(ringPhi), -Math.cos(ringPhi));
+        const bayCamAngle = inwardAngle + swingAngle;
+        bayCamPos.set(
+            bayFocus.x + Math.sin(bayCamAngle) * ringCamR,
+            bayCamHeight,
+            bayFocus.z + Math.cos(bayCamAngle) * ringCamR
+        );
+        bayCamLook.set(
+            bayFocus.x + Math.sin(ringPhi) * 0.4,
+            0.82 - smoothPY * 0.14,
+            bayFocus.z + Math.cos(ringPhi) * 0.4
+        );
+        desiredCamPos.copy(bayCamPos).lerp(heroPos, heroBlend);
+        lookTarget.copy(bayCamLook).lerp(heroLook, heroBlend);
+
+        const camDamp = 1 - Math.exp(-dt * 4.8);
+        camPosSmooth.lerp(desiredCamPos, camDamp);
+        lookSmooth.lerp(lookTarget, camDamp);
         camera.position.copy(camPosSmooth);
         camera.lookAt(lookSmooth);
 
@@ -1170,34 +1430,54 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
         curAccent.lerpColors(p0.accent, p1.accent, alpha);
         curHemiSky.lerpColors(p0.hemiSky, p1.hemiSky, alpha);
         curFloorTint.lerpColors(p0.floorTint, p1.floorTint, alpha);
+        // fade accent influence out while the hero desk shot is active
+        const accentMix = (1 - heroBlend) * 0.3 + 0.12;
 
         scene.background.copy(curBg);
         scene.fog.color.copy(curBg);
         hemiLight.color.copy(curHemiSky);
-        floorMat.color.copy(curFloorTint);
+        M.floor.color.setRGB(1, 1, 1).lerp(curFloorTint, 0.06);
+        tmpColor.copy(coolBlue).lerp(curAccent, accentMix);
+        M.ledAccent.color.copy(tmpColor).multiplyScalar(2.2);
+        M.ledAccentDim.color.copy(tmpColor).multiplyScalar(1.5);
 
         keyLight.position.set(lookSmooth.x + 6, 12, lookSmooth.z + 9);
         keyLight.target.position.copy(lookSmooth);
-
         fillLight.position.set(lookSmooth.x - 8, 5.5, lookSmooth.z + 6);
         fillLight.target.position.copy(lookSmooth);
 
-        // Keep all 7 bays visible down the studio gallery, switch active LOD, and rotate active turntables
+        // bay spotlight glides to the active vehicle (dimmed while the desk is the hero)
+        bayLight.position.set(bayFocus.x, 8.2, bayFocus.z);
+        bayLight.target.position.set(bayFocus.x, 0.4, bayFocus.z);
+        bayLight.intensity = 340 * (0.35 + 0.65 * (1 - heroBlend));
+        bayLight.color.setRGB(1, 1, 1).lerp(curAccent, 0.07);
+        deskKey.intensity = 250 * (0.65 + 0.35 * heroBlend);
+        deskTop.intensity = 95 * (0.65 + 0.35 * heroBlend);
+        deskRim.intensity = 165 * (0.65 + 0.35 * heroBlend);
+        shafts.material.uniforms.uOpacity.value = 0.045 * (0.25 + 0.75 * heroBlend);
+
+        // Keep all bays visible, switch active LOD, and smoothly spin up / coast active turntables
+        const turnDamp = 1 - Math.exp(-dt * 2.4);
         bayDecor.forEach((decor, idx) => {
             decor.group.visible = true;
             setBayLod(idx, idx === nearestBay);
-            if (idx === i0 || idx === i1) {
-                decor.carHolder.rotation.y = CAR_BAYS[idx].bayYaw + elapsed * 0.18;
+            const active = (1 - heroBlend) > 0.1 && (idx === i0 || idx === i1);
+            const targetSpeed = active ? 0.18 : 0;
+            decor.turnSpeed += (targetSpeed - decor.turnSpeed) * turnDamp;
+            if (decor.turnSpeed > 0.0005) {
+                decor.turntableYaw += decor.turnSpeed * dt;
+                decor.carHolder.rotation.y = decor.turntableYaw;
             }
         });
 
-        // Animate mounted car photo frames inside the studio house & match active vehicle color
-        frameBorderMat.color.copy(curAccent);
-        const frameSpan = 56;
-        wallPhotoFrames.forEach(({ frameGroup, baseZ, idx }) => {
-            const shiftedZ = ((baseZ + elapsed * 1.1 + 48) % frameSpan + frameSpan) % frameSpan - 48;
-            frameGroup.position.z = shiftedZ;
-            frameGroup.position.y = 3.35 + Math.sin(elapsed * 1.1 + idx * 0.85) * 0.18;
+        if (hall.dynamic.spinWheel) hall.dynamic.spinWheel.rotation.y += dt * 0.45;
+
+        // Wall gallery frames drift and bob smoothly (sinusoidal, so nothing ever pops)
+        frameBorderMat.color.setHex(0x3b424d).lerp(curAccent, 0.16);
+        wallPhotoFrames.forEach(({ frameGroup, base, tangent, idx }) => {
+            const drift = Math.sin(elapsed * 0.08 + idx * 1.7) * 0.9;
+            frameGroup.position.copy(base).addScaledVector(tangent, drift);
+            frameGroup.position.y = base.y + Math.sin(elapsed * 0.6 + idx * 0.85) * 0.04;
         });
 
         // Sync CSS ambient accent & backdrop gradient variables only when active vehicle bay changes
@@ -1214,23 +1494,22 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             );
         }
 
-        dustPoints.rotation.y = elapsed * 0.015;
+        dustPoints.rotation.y = elapsed * 0.012;
 
-        // Render glossy planar reflection pass (vehicles, wall frames & studio light bars) onto floor + plinths
-        renderer.getDrawingBufferSize(reflectDrawSize);
-        reflectUniforms.uReflectRes.value.copy(reflectDrawSize);
-
+        // ---- Planar reflection pass (mirrored camera about the floor plane y = 0)
         reflectCam.fov = camera.fov;
         reflectCam.aspect = camera.aspect;
         reflectCam.near = camera.near;
         reflectCam.far = camera.far;
         reflectCam.updateProjectionMatrix();
-        reflectCam.position.set(camera.position.x, 0.05 - camera.position.y, camera.position.z);
+        reflectCam.position.set(camera.position.x, -camera.position.y, camera.position.z);
         reflectCam.up.set(0, 1, 0);
-        reflectCam.lookAt(lookSmooth.x, 0.05 - lookSmooth.y, lookSmooth.z);
+        reflectCam.lookAt(lookSmooth.x, -lookSmooth.y, lookSmooth.z);
 
         floorMesh.visible = false;
+        hall.floorInlays.visible = false;
         dustPoints.visible = false;
+        if (deskState.contactShadow) deskState.contactShadow.visible = false;
         for (let i = 0; i < bayDecor.length; i++) {
             const d = bayDecor[i];
             d.plinth.visible = false;
@@ -1238,13 +1517,17 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             d.contactShadow.visible = false;
             setBayLod(i, false);
         }
+        const prevFog = scene.fog;
         renderer.setRenderTarget(reflectRT);
         renderer.clear();
         renderer.render(scene, reflectCam);
         renderer.setRenderTarget(null);
+        scene.fog = prevFog;
 
         floorMesh.visible = true;
+        hall.floorInlays.visible = true;
         dustPoints.visible = true;
+        if (deskState.contactShadow) deskState.contactShadow.visible = true;
         for (let i = 0; i < bayDecor.length; i++) {
             const d = bayDecor[i];
             d.plinth.visible = true;
@@ -1253,7 +1536,13 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
             setBayLod(i, i === nearestBay);
         }
 
-        renderer.render(scene, camera);
+        if (post) {
+            post.options.exposure = 1.0;
+            post.render(scene, camera);
+        } else {
+            renderer.setRenderTarget(null);
+            renderer.render(scene, camera);
+        }
     }
 
     requestAnimationFrame(animate);
