@@ -1,0 +1,58 @@
+name: Refresh GitHub Profile Cards & Activity
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'assets/github/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-profile-cards
+  cancel-in-progress: false
+
+jobs:
+  update-github-cards:
+    name: Render GitHub Profile Cards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Render Profile Cards Action SVGs
+        uses: seijikohara/profile-cards-action@v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          username: sphereofrupayan
+          cards: overview,contributions,languages,repositories
+          output-dir: assets/github
+          themes: dark
+          palette: green
+          commit: false
+
+      - name: Export GitHub activity snapshot JSON
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_USERNAME: sphereofrupayan
+          ACTIVITY_OUT: assets/github/activity.json
+        run: node .github/scripts/export-github-activity.mjs
+
+      - name: Commit updated GitHub assets
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain assets/github)" ]]; then
+            echo "GitHub assets are already up to date."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/github
+          git commit -m "chore(github): refresh profile cards and activity [skip ci]"
+          git push

@@ -203,7 +203,7 @@ function createVisibilityLoop(el, onFrame, onResume) {
         { name: 'EmailJS',    ring: 2, color: '#f97316', img: 'logos/emailjs.png' },
         { name: 'Canva',      ring: 2, color: '#f97316', img: 'logos/canva.png' },
         { name: 'Figma',      ring: 2, color: '#f97316', img: 'logos/figma.png' },
-        { name: 'VS Code',    ring: 2, color: '#f97316', img: 'logos/VSCode.png' },
+        { name: 'VS Code',    ring: 2, color: '#f97316', img: 'logos/vscode.png' },
         { name: 'GitHub',     ring: 2, color: '#f97316', img: 'logos/github.png' },
         { name: 'Postman',    ring: 2, color: '#f97316', img: 'logos/Postman.png' }
     ];
@@ -663,6 +663,7 @@ document.addEventListener("DOMContentLoaded", () => {
     nextBtn.addEventListener("click", () => showProfile(currentIndex + 1));
     dots.forEach((dot, i) => dot.addEventListener("click", () => showProfile(i)));
     carousel.addEventListener("keydown", event => {
+        if (event.target && event.target.closest(".leetcode-heatmap-host, .github-heatmap-host")) return;
         if (event.key === "ArrowLeft") {
             event.preventDefault();
             showProfile(currentIndex - 1);
@@ -674,6 +675,744 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     showProfile(currentIndex);
 });
+
+(function initLiveLeetCodeDashboard() {
+    const dashboard = document.querySelector(".leetcode-dashboard-card");
+    if (!dashboard) return;
+
+    const USERNAME = "rupayan18";
+    const BASE_URL = `https://leetcode-calander-svg.vercel.app/${USERNAME}`;
+    const ENDPOINTS = {
+        heatmap: BASE_URL,
+        stats: `${BASE_URL}/stats`,
+        problems: `${BASE_URL}/problems`
+    };
+    const FETCH_TIMEOUT_MS = 12000;
+    const AUTO_REFRESH_MS = 5 * 60 * 1000;
+
+    const statusPill = document.getElementById("leetcode-sync-status");
+    const statusText = statusPill ? statusPill.querySelector(".leetcode-status-text") : null;
+    const refreshBtn = document.getElementById("leetcode-refresh-btn");
+    const panels = Array.from(dashboard.querySelectorAll("[data-lc-slot]"));
+    const tooltipEl = dashboard.querySelector(".leetcode-heatmap-tooltip");
+    const heatmapStage = dashboard.querySelector(".leetcode-heatmap-stage");
+    const heatmapScroll = dashboard.querySelector(".leetcode-heatmap-scroll");
+
+    const slotState = {
+        stats: { status: "idle", controller: null },
+        problems: { status: "idle", controller: null },
+        heatmap: { status: "idle", controller: null }
+    };
+    let lastUpdatedAt = 0;
+
+    function setSyncStatus(mode, label) {
+        if (!statusPill || !statusText) return;
+        statusPill.classList.remove("is-loading", "is-live", "is-error");
+        statusPill.classList.add(mode);
+        statusText.textContent = label;
+    }
+
+    function updateGlobalSyncSummary() {
+        const states = Object.values(slotState).map(s => s.status);
+        const loading = states.some(s => s === "loading");
+        if (loading) {
+            setSyncStatus("is-loading", "Syncing live stats");
+            if (refreshBtn) refreshBtn.classList.add("is-spinning");
+            return;
+        }
+        if (refreshBtn) refreshBtn.classList.remove("is-spinning");
+
+        const liveCount = states.filter(s => s === "live").length;
+        if (liveCount === states.length) {
+            const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            setSyncStatus("is-live", `Live · ${timeStr}`);
+            lastUpdatedAt = Date.now();
+        } else if (liveCount > 0) {
+            setSyncStatus("is-live", "Partial live sync");
+            lastUpdatedAt = Date.now();
+        } else {
+            setSyncStatus("is-error", "Live API unavailable");
+        }
+    }
+
+    function sanitizeAndAdaptSvg(svgText, slot) {
+        const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+        if (doc.querySelector("parsererror")) {
+            throw new Error("Malformed SVG payload");
+        }
+
+        const root = doc.documentElement;
+        if (!root || root.tagName.toLowerCase() !== "svg") {
+            throw new Error("Unexpected response format");
+        }
+
+        const rawText = (root.textContent || "").trim();
+        if (rawText.includes("⚠ Error")) {
+            const cleanMsg = rawText.replace("⚠ Error", "").trim() || "LeetCode API error";
+            throw new Error(cleanMsg);
+        }
+
+        root.querySelectorAll("script, foreignObject, iframe, object, embed").forEach(el => el.remove());
+        root.querySelectorAll("*").forEach(el => {
+            Array.from(el.attributes).forEach(attr => {
+                const name = attr.name.toLowerCase();
+                const val = attr.value.trim().toLowerCase();
+                if (name.startsWith("on") || ((name === "href" || name === "xlink:href") && val.startsWith("javascript:"))) {
+                    el.removeAttribute(attr.name);
+                }
+            });
+        });
+
+        root.removeAttribute("width");
+        root.removeAttribute("height");
+
+        if (slot === "heatmap") {
+            // Strip embedded light-mode media query so portfolio dark palette always wins
+            root.querySelectorAll("style").forEach(styleEl => styleEl.remove());
+            root.querySelectorAll("rect.cursor-pointer").forEach(cell => {
+                const titleEl = cell.querySelector("title");
+                const tip = titleEl ? titleEl.textContent.trim() : "";
+                if (tip) {
+                    cell.setAttribute("data-tooltip", tip);
+                    cell.setAttribute("aria-label", tip);
+                    cell.setAttribute("tabindex", "0");
+                }
+                if (titleEl) titleEl.remove();
+            });
+        } else {
+            // Blend stats/problems SVGs seamlessly into the portfolio glass panel
+            const outerRect = Array.from(root.children).find(
+                el => el.tagName.toLowerCase() === "rect" &&
+                      el.getAttribute("width") === "380" &&
+                      el.getAttribute("height") === "100"
+            );
+            if (outerRect) {
+                outerRect.setAttribute("fill", "transparent");
+                outerRect.setAttribute("stroke", "none");
+            }
+        }
+
+        return document.importNode(root, true);
+    }
+
+    function showTooltipForCell(cell) {
+        if (!tooltipEl || !heatmapStage) return;
+        const raw = cell.getAttribute("data-tooltip");
+        if (!raw) return;
+
+        const match = raw.match(/^(\d+\s+submissions?)\s+on\s+(\d{4}-\d{2}-\d{2})$/i);
+        if (match) {
+            const countStrong = document.createElement("strong");
+            countStrong.textContent = match[1];
+            const dateObj = new Date(`${match[2]}T00:00:00Z`);
+            const formattedDate = Number.isNaN(dateObj.getTime())
+                ? match[2]
+                : dateObj.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+            const dateSpan = document.createElement("span");
+            dateSpan.textContent = ` · ${formattedDate}`;
+            tooltipEl.replaceChildren(countStrong, dateSpan);
+        } else {
+            tooltipEl.textContent = raw;
+        }
+
+        tooltipEl.hidden = false;
+        const cellRect = cell.getBoundingClientRect();
+        const stageRect = heatmapStage.getBoundingClientRect();
+        const rawLeft = cellRect.left - stageRect.left + cellRect.width / 2;
+        const halfWidth = (tooltipEl.offsetWidth || 130) / 2 + 8;
+        const clampedLeft = Math.max(halfWidth, Math.min(stageRect.width - halfWidth, rawLeft));
+        const top = Math.max(28, cellRect.top - stageRect.top);
+
+        tooltipEl.style.left = `${clampedLeft}px`;
+        tooltipEl.style.top = `${top}px`;
+    }
+
+    function hideTooltip() {
+        if (tooltipEl) tooltipEl.hidden = true;
+    }
+
+    if (heatmapStage) {
+        heatmapStage.addEventListener("mouseover", event => {
+            const cell = event.target.closest("rect.cursor-pointer");
+            if (cell) showTooltipForCell(cell);
+        });
+        heatmapStage.addEventListener("mouseout", event => {
+            if (event.target.closest("rect.cursor-pointer")) hideTooltip();
+        });
+        heatmapStage.addEventListener("focusin", event => {
+            const cell = event.target.closest("rect.cursor-pointer");
+            if (cell) showTooltipForCell(cell);
+        });
+        heatmapStage.addEventListener("focusout", event => {
+            if (event.target.closest("rect.cursor-pointer")) hideTooltip();
+        });
+    }
+    if (heatmapScroll) {
+        heatmapScroll.addEventListener("scroll", hideTooltip, { passive: true });
+    }
+
+    async function loadSlot(panel) {
+        const slot = panel.dataset.lcSlot;
+        const url = ENDPOINTS[slot];
+        if (!slot || !url) return;
+
+        const hostEl = panel.querySelector(".leetcode-svg-host");
+        const errorEl = panel.querySelector(".leetcode-error-state");
+        const errorMsgEl = panel.querySelector(".leetcode-error-msg");
+        if (!hostEl || !errorEl) return;
+
+        if (slotState[slot].controller) {
+            slotState[slot].controller.abort();
+        }
+        const controller = new AbortController();
+        slotState[slot].controller = controller;
+        slotState[slot].status = "loading";
+
+        panel.classList.add("is-loading");
+        panel.classList.remove("has-error");
+        errorEl.hidden = true;
+        updateGlobalSyncSummary();
+
+        const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+        try {
+            const response = await fetch(url, {
+                cache: "no-store",
+                signal: controller.signal
+            });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const svgText = await response.text();
+            const svgNode = sanitizeAndAdaptSvg(svgText, slot);
+
+            if (slotState[slot].controller !== controller) return;
+            hostEl.replaceChildren(svgNode);
+            panel.classList.remove("is-loading", "has-error");
+            slotState[slot].status = "live";
+        } catch (err) {
+            if (err && err.name === "AbortError" && slotState[slot].controller !== controller) {
+                return;
+            }
+            panel.classList.remove("is-loading");
+            panel.classList.add("has-error");
+            errorEl.hidden = false;
+            if (errorMsgEl) {
+                errorMsgEl.textContent = err && err.name === "AbortError"
+                    ? "Request timed out while fetching live LeetCode data."
+                    : "Unable to load live LeetCode data right now.";
+            }
+            slotState[slot].status = "error";
+        } finally {
+            clearTimeout(timeoutId);
+            if (slotState[slot].controller === controller) {
+                slotState[slot].controller = null;
+            }
+            updateGlobalSyncSummary();
+        }
+    }
+
+    function loadAllSlots() {
+        hideTooltip();
+        return Promise.allSettled(panels.map(panel => loadSlot(panel)));
+    }
+
+    panels.forEach(panel => {
+        const retryBtn = panel.querySelector("[data-lc-retry]");
+        if (retryBtn) {
+            retryBtn.addEventListener("click", () => loadSlot(panel));
+        }
+    });
+
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", () => loadAllSlots());
+    }
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && lastUpdatedAt && Date.now() - lastUpdatedAt > AUTO_REFRESH_MS) {
+            loadAllSlots();
+        }
+    });
+
+    loadAllSlots();
+})();
+
+(function initLiveGitHubDashboard() {
+    const section = document.getElementById("github");
+    if (!section) return;
+
+    const USERNAME = "sphereofrupayan";
+    const REPO_SLUG = `${USERNAME}/Portfolio`;
+    const CACHE_KEY = "gh_portfolio_activity_v1";
+    const CACHE_TTL_MS = 15 * 60 * 1000;
+    const FETCH_TIMEOUT_MS = 12000;
+
+    const CONTRIB_COLORS = [
+        "rgba(255, 255, 255, 0.08)",
+        "#0e4429",
+        "#006d32",
+        "#26a641",
+        "#39d353"
+    ];
+
+    const statusPill = document.getElementById("github-sync-status");
+    const statusText = statusPill ? statusPill.querySelector(".leetcode-status-text") : null;
+    const refreshBtn = document.getElementById("github-refresh-btn");
+
+    const heatmapPanel = document.getElementById("github-heatmap-panel");
+    const heatmapStage = document.getElementById("github-heatmap-stage");
+    const heatmapScroll = document.getElementById("github-heatmap-scroll");
+    const heatmapHost = document.getElementById("github-heatmap-host");
+    const heatmapTooltip = document.getElementById("github-heatmap-tooltip");
+    const heatmapError = document.getElementById("github-heatmap-error");
+    const heatmapRetryBtn = document.getElementById("github-heatmap-retry");
+    const contribSummaryEl = document.getElementById("github-contrib-summary");
+
+    const reposPanel = document.getElementById("github-repos-panel");
+    const reposGrid = document.getElementById("github-repos-grid");
+    const reposSummaryEl = document.getElementById("github-repos-summary");
+    const reposError = document.getElementById("github-repos-error");
+    const reposErrorMsg = document.getElementById("github-repos-error-msg");
+    const reposRetryBtn = document.getElementById("github-repos-retry");
+
+    let lastUpdatedAt = 0;
+    let snapshotPromise = null;
+
+    function setSyncStatus(mode, label) {
+        if (!statusPill || !statusText) return;
+        statusPill.classList.remove("is-loading", "is-live", "is-error");
+        statusPill.classList.add(mode);
+        statusText.textContent = label;
+    }
+
+    function readCache() {
+        try {
+            const raw = localStorage.getItem(CACHE_KEY);
+            if (!raw) return null;
+            return JSON.parse(raw);
+        } catch {
+            return null;
+        }
+    }
+
+    function writeCache(patch) {
+        try {
+            const existing = readCache() || {};
+            localStorage.setItem(CACHE_KEY, JSON.stringify({
+                ...existing,
+                ...patch
+            }));
+        } catch {
+            // Ignore storage quota / privacy mode errors
+        }
+    }
+
+    async function fetchJsonWithTimeout(url, options = {}) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+        try {
+            const res = await fetch(url, {
+                ...options,
+                signal: controller.signal
+            });
+            if (!res.ok) {
+                const err = new Error(`HTTP ${res.status}`);
+                err.status = res.status;
+                throw err;
+            }
+            return await res.json();
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    async function loadCommittedSnapshot(forceRefresh = false) {
+        if (snapshotPromise && !forceRefresh) return snapshotPromise;
+        const cacheOpt = forceRefresh ? "no-store" : "default";
+        const urls = [
+            "assets/github/activity.json",
+            `https://raw.githubusercontent.com/${REPO_SLUG}/main/assets/github/activity.json`
+        ];
+        snapshotPromise = (async () => {
+            for (const url of urls) {
+                try {
+                    return await fetchJsonWithTimeout(url, { cache: cacheOpt });
+                } catch {
+                    // Try next fallback URL
+                }
+            }
+            return null;
+        })();
+        const result = await snapshotPromise;
+        if (!result) snapshotPromise = null;
+        return result;
+    }
+
+    /* ── Interactive GitHub Contribution Heatmap ── */
+    function computeCalendarStats(days) {
+        let activeDays = 0;
+        let longestStreak = 0;
+        let run = 0;
+
+        for (const day of days) {
+            if (day.count > 0) {
+                activeDays++;
+                run++;
+                if (run > longestStreak) longestStreak = run;
+            } else {
+                run = 0;
+            }
+        }
+        return { activeDays, longestStreak };
+    }
+
+    function renderContributionHeatmap(contribData) {
+        if (!heatmapPanel || !heatmapHost) return;
+        const rawDays = Array.isArray(contribData?.contributions) ? contribData.contributions : [];
+        if (!rawDays.length) {
+            throw new Error("No contribution days available");
+        }
+
+        const days = [...rawDays].sort((a, b) => a.date.localeCompare(b.date));
+        const total = contribData?.total?.lastYear ?? days.reduce((sum, d) => sum + (d.count || 0), 0);
+        const { activeDays, longestStreak } = computeCalendarStats(days);
+
+        if (contribSummaryEl) {
+            contribSummaryEl.textContent = `${total.toLocaleString()} contributions · ${activeDays} active days · ${longestStreak}-day max streak`;
+        }
+
+        const firstDate = new Date(`${days[0].date}T00:00:00Z`);
+        const leadingPad = Number.isNaN(firstDate.getTime()) ? 0 : firstDate.getUTCDay();
+        const padded = [...Array(leadingPad).fill(null), ...days];
+        const weeks = [];
+        for (let i = 0; i < padded.length; i += 7) {
+            weeks.push(padded.slice(i, i + 7));
+        }
+
+        const svgNS = "http://www.w3.org/2000/svg";
+        const cellSize = 10.5;
+        const cellGap = 3;
+        const step = cellSize + cellGap;
+        const leftOffset = 28;
+        const topOffset = 18;
+        const width = leftOffset + weeks.length * step + 2;
+        const height = topOffset + 7 * step + 2;
+
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", `GitHub contribution heatmap: ${total} contributions in the past year`);
+
+        const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let lastMonth = -1;
+        let lastLabelX = -40;
+
+        weeks.forEach((week, wIdx) => {
+            const firstReal = week.find(Boolean);
+            if (firstReal) {
+                const d = new Date(`${firstReal.date}T00:00:00Z`);
+                const m = d.getUTCMonth();
+                const x = leftOffset + wIdx * step;
+                if (m !== lastMonth && x - lastLabelX >= 26) {
+                    const label = document.createElementNS(svgNS, "text");
+                    label.setAttribute("x", String(x));
+                    label.setAttribute("y", "11");
+                    label.setAttribute("fill", "#94a3b8");
+                    label.setAttribute("font-size", "9.5");
+                    label.setAttribute("font-family", "Poppins, sans-serif");
+                    label.textContent = MONTH_NAMES[m];
+                    svg.appendChild(label);
+                    lastMonth = m;
+                    lastLabelX = x;
+                }
+            }
+        });
+
+        [
+            { row: 1, text: "Mon" },
+            { row: 3, text: "Wed" },
+            { row: 5, text: "Fri" }
+        ].forEach(({ row, text }) => {
+            const label = document.createElementNS(svgNS, "text");
+            label.setAttribute("x", "0");
+            label.setAttribute("y", String(topOffset + row * step + 8.5));
+            label.setAttribute("fill", "#64748b");
+            label.setAttribute("font-size", "9");
+            label.setAttribute("font-family", "Poppins, sans-serif");
+            label.textContent = text;
+            svg.appendChild(label);
+        });
+
+        weeks.forEach((week, wIdx) => {
+            week.forEach((day, dIdx) => {
+                if (!day) return;
+                const count = Number(day.count) || 0;
+                const level = Math.max(0, Math.min(4, Number(day.level) || 0));
+                const rect = document.createElementNS(svgNS, "rect");
+                rect.setAttribute("x", String(leftOffset + wIdx * step));
+                rect.setAttribute("y", String(topOffset + dIdx * step));
+                rect.setAttribute("width", String(cellSize));
+                rect.setAttribute("height", String(cellSize));
+                rect.setAttribute("rx", "2.2");
+                rect.setAttribute("ry", "2.2");
+                rect.setAttribute("fill", CONTRIB_COLORS[level]);
+                rect.setAttribute("class", "gh-contrib-cell");
+                rect.setAttribute("data-date", day.date);
+                rect.setAttribute("data-count", String(count));
+                rect.setAttribute("tabindex", "0");
+                rect.setAttribute(
+                    "aria-label",
+                    `${count} contribution${count === 1 ? "" : "s"} on ${day.date}`
+                );
+                svg.appendChild(rect);
+            });
+        });
+
+        heatmapHost.replaceChildren(svg);
+        heatmapPanel.classList.remove("is-loading", "has-error");
+        if (heatmapError) heatmapError.hidden = true;
+    }
+
+    function showGitHubTooltip(cell) {
+        if (!heatmapTooltip || !heatmapStage) return;
+        const dateStr = cell.getAttribute("data-date");
+        const count = Number(cell.getAttribute("data-count") || 0);
+        if (!dateStr) return;
+
+        const dateObj = new Date(`${dateStr}T00:00:00Z`);
+        const formattedDate = Number.isNaN(dateObj.getTime())
+            ? dateStr
+            : dateObj.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+        const countStrong = document.createElement("strong");
+        countStrong.textContent = count === 0 ? "No contributions" : `${count} contribution${count === 1 ? "" : "s"}`;
+        const dateSpan = document.createElement("span");
+        dateSpan.textContent = ` · ${formattedDate}`;
+        heatmapTooltip.replaceChildren(countStrong, dateSpan);
+        heatmapTooltip.hidden = false;
+
+        const cellRect = cell.getBoundingClientRect();
+        const stageRect = heatmapStage.getBoundingClientRect();
+        const rawLeft = cellRect.left - stageRect.left + cellRect.width / 2;
+        const halfW = (heatmapTooltip.offsetWidth || 140) / 2 + 8;
+        const clampedLeft = Math.max(halfW, Math.min(stageRect.width - halfW, rawLeft));
+        const top = Math.max(28, cellRect.top - stageRect.top);
+
+        heatmapTooltip.style.left = `${clampedLeft}px`;
+        heatmapTooltip.style.top = `${top}px`;
+    }
+
+    function hideGitHubTooltip() {
+        if (heatmapTooltip) heatmapTooltip.hidden = true;
+    }
+
+    if (heatmapStage) {
+        heatmapStage.addEventListener("mouseover", event => {
+            const cell = event.target.closest(".gh-contrib-cell");
+            if (cell) showGitHubTooltip(cell);
+        });
+        heatmapStage.addEventListener("mouseout", event => {
+            if (event.target.closest(".gh-contrib-cell")) hideGitHubTooltip();
+        });
+        heatmapStage.addEventListener("focusin", event => {
+            const cell = event.target.closest(".gh-contrib-cell");
+            if (cell) showGitHubTooltip(cell);
+        });
+        heatmapStage.addEventListener("focusout", event => {
+            if (event.target.closest(".gh-contrib-cell")) hideGitHubTooltip();
+        });
+    }
+    if (heatmapScroll) {
+        heatmapScroll.addEventListener("scroll", hideGitHubTooltip, { passive: true });
+    }
+
+    /* ── Minimal Public Repositories Renderer ── */
+    function renderRepositories(repos) {
+        if (!reposPanel || !reposGrid) return;
+        const owned = (repos || []).filter(r => !r.fork && !r.archived);
+        const list = owned.length ? [...owned] : [...(repos || [])];
+
+        list.sort((a, b) => {
+            return new Date(b.pushed_at || b.updated_at || 0).getTime() - new Date(a.pushed_at || a.updated_at || 0).getTime();
+        });
+
+        const visibleRepos = list.slice(0, 9);
+        if (!visibleRepos.length) {
+            throw new Error("No public repositories found");
+        }
+
+        const cards = visibleRepos.map((repo, idx) => {
+            const card = document.createElement("a");
+            card.className = "github-repo-card";
+            card.href = repo.html_url || `https://github.com/${USERNAME}/${repo.name}`;
+            card.target = "_blank";
+            card.rel = "noopener noreferrer";
+            card.style.animationDelay = `${idx * 40}ms`;
+
+            const nameWrap = document.createElement("div");
+            nameWrap.className = "github-repo-name-wrap";
+
+            const svgNS = "http://www.w3.org/2000/svg";
+            const repoIcon = document.createElementNS(svgNS, "svg");
+            repoIcon.setAttribute("viewBox", "0 0 16 16");
+            repoIcon.setAttribute("width", "14");
+            repoIcon.setAttribute("height", "14");
+            repoIcon.setAttribute("fill", "currentColor");
+            repoIcon.setAttribute("class", "github-repo-icon");
+            repoIcon.setAttribute("aria-hidden", "true");
+            const path = document.createElementNS(svgNS, "path");
+            path.setAttribute("d", "M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.087a.249.249 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z");
+            repoIcon.appendChild(path);
+
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "github-repo-name";
+            nameSpan.textContent = repo.name;
+            nameWrap.append(repoIcon, nameSpan);
+
+            const arrow = document.createElement("span");
+            arrow.className = "github-repo-arrow";
+            arrow.setAttribute("aria-hidden", "true");
+            arrow.textContent = "↗";
+
+            card.append(nameWrap, arrow);
+            return card;
+        });
+
+        reposGrid.replaceChildren(...cards);
+        reposPanel.classList.remove("is-loading", "has-error");
+        if (reposError) reposError.hidden = true;
+        if (reposSummaryEl) {
+            reposSummaryEl.textContent = `${visibleRepos.length} of ${list.length} public`;
+        }
+    }
+
+    async function loadHeatmapData(forceRefresh = false) {
+        if (!heatmapPanel) return false;
+        heatmapPanel.classList.add("is-loading");
+        heatmapPanel.classList.remove("has-error");
+        if (heatmapError) heatmapError.hidden = true;
+
+        const cached = !forceRefresh ? readCache() : null;
+        if (cached?.contributions && cached.contributionsAt && Date.now() - cached.contributionsAt < CACHE_TTL_MS) {
+            renderContributionHeatmap(cached.contributions);
+            return true;
+        }
+
+        try {
+            const live = await fetchJsonWithTimeout(
+                `https://github-contributions-api.jogruber.de/v4/${USERNAME}?y=last`,
+                { cache: forceRefresh ? "no-store" : "default" }
+            );
+            writeCache({ contributions: live, contributionsAt: Date.now() });
+            renderContributionHeatmap(live);
+            return true;
+        } catch {
+            const snapshot = await loadCommittedSnapshot(forceRefresh);
+            if (snapshot?.contributions) {
+                renderContributionHeatmap(snapshot.contributions);
+                return true;
+            }
+            if (cached?.contributions) {
+                renderContributionHeatmap(cached.contributions);
+                return true;
+            }
+            heatmapPanel.classList.remove("is-loading");
+            heatmapPanel.classList.add("has-error");
+            if (heatmapError) heatmapError.hidden = false;
+            return false;
+        }
+    }
+
+    async function loadRepos(forceRefresh = false) {
+        if (!reposPanel) return false;
+        reposPanel.classList.add("is-loading");
+        reposPanel.classList.remove("has-error");
+        if (reposError) reposError.hidden = true;
+
+        const cached = !forceRefresh ? readCache() : null;
+        if (Array.isArray(cached?.repos) && cached.reposAt && Date.now() - cached.reposAt < CACHE_TTL_MS) {
+            renderRepositories(cached.repos);
+            return true;
+        }
+
+        try {
+            const reposRes = await fetchJsonWithTimeout(
+                `https://api.github.com/users/${USERNAME}/repos?per_page=100&type=owner&sort=updated`,
+                {
+                    headers: { Accept: "application/vnd.github+json" },
+                    cache: forceRefresh ? "no-store" : "default"
+                }
+            );
+            const repos = Array.isArray(reposRes) ? reposRes : [];
+            writeCache({ repos, reposAt: Date.now() });
+            renderRepositories(repos);
+            return true;
+        } catch (err) {
+            const snapshot = await loadCommittedSnapshot(forceRefresh);
+            if (Array.isArray(snapshot?.repos)) {
+                renderRepositories(snapshot.repos);
+                return true;
+            }
+            if (Array.isArray(cached?.repos)) {
+                renderRepositories(cached.repos);
+                return true;
+            }
+
+            reposPanel.classList.remove("is-loading");
+            reposPanel.classList.add("has-error");
+            if (reposError) reposError.hidden = false;
+            if (reposErrorMsg) {
+                reposErrorMsg.textContent = err && err.status === 403
+                    ? "GitHub API rate limit reached temporarily. Please try again shortly."
+                    : "Unable to load public repositories right now.";
+            }
+            return false;
+        }
+    }
+
+    async function loadAllGitHubData(forceRefresh = false) {
+        setSyncStatus("is-loading", "Syncing GitHub data");
+        if (refreshBtn) refreshBtn.classList.add("is-spinning");
+        hideGitHubTooltip();
+        if (forceRefresh) snapshotPromise = null;
+
+        const [heatmapOk, reposOk] = await Promise.all([
+            loadHeatmapData(forceRefresh),
+            loadRepos(forceRefresh)
+        ]);
+
+        if (refreshBtn) refreshBtn.classList.remove("is-spinning");
+
+        if (heatmapOk && reposOk) {
+            const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            setSyncStatus("is-live", `Live · ${timeStr}`);
+            lastUpdatedAt = Date.now();
+        } else if (heatmapOk || reposOk) {
+            setSyncStatus("is-live", "Partial live sync");
+            lastUpdatedAt = Date.now();
+        } else {
+            setSyncStatus("is-error", "GitHub API unavailable");
+        }
+    }
+
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", () => loadAllGitHubData(true));
+    }
+    if (heatmapRetryBtn) {
+        heatmapRetryBtn.addEventListener("click", () => loadHeatmapData(true));
+    }
+    if (reposRetryBtn) {
+        reposRetryBtn.addEventListener("click", () => loadRepos(true));
+    }
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && lastUpdatedAt && Date.now() - lastUpdatedAt > CACHE_TTL_MS) {
+            loadAllGitHubData(false);
+        }
+    });
+
+    loadAllGitHubData(false);
+})();
 
 (function () {
     const canvas = document.getElementById('bubble-canvas');
@@ -1904,6 +2643,10 @@ class CardAurora {
     });
 
     window.addEventListener('resize', resize);
+    if (typeof ResizeObserver !== 'undefined' && wrapper) {
+        const ro = new ResizeObserver(() => resize());
+        ro.observe(wrapper);
+    }
     resize();
     createVisibilityLoop(wrapper || canvas, frame).start();
 })();
