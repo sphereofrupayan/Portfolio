@@ -76,47 +76,6 @@ function createVisibilityLoop(el, onFrame, onResume) {
     showcase.remove();
 })();
 
-(function trackStudioEyes() {
-    const character = document.getElementById('deskCharacter');
-    const pupils = character ? character.querySelectorAll('.character-pupil') : [];
-    if (!character || !pupils.length) return;
-
-    let eyeFrame = 0;
-    let pointerX = 0;
-    let pointerY = 0;
-
-    function updateCharacterEyes() {
-        eyeFrame = 0;
-        const bounds = character.getBoundingClientRect();
-        const deltaX = pointerX - (bounds.left + bounds.width / 2);
-        const deltaY = pointerY - (bounds.top + bounds.height * 0.39);
-        const distance = Math.hypot(deltaX, deltaY);
-        const travel = Math.min(3.5, distance);
-        const x = distance ? deltaX / distance * travel : 0;
-        const y = distance ? deltaY / distance * travel : 0;
-
-        pupils.forEach(pupil => {
-            pupil.style.transform = `translate(${x}px, ${y}px)`;
-        });
-    }
-
-    function queueEyeUpdate(event) {
-        pointerX = event.clientX;
-        pointerY = event.clientY;
-        if (!eyeFrame) eyeFrame = requestAnimationFrame(updateCharacterEyes);
-    }
-
-    function resetCharacterEyes() {
-        pupils.forEach(pupil => {
-            pupil.style.transform = '';
-        });
-    }
-
-    window.addEventListener('pointermove', queueEyeUpdate, { passive: true });
-    window.addEventListener('blur', resetCharacterEyes);
-    document.addEventListener('pointerleave', resetCharacterEyes);
-})();
-
 (function () {
     const feedbackToast = document.getElementById('feedback-toast');
     if (!feedbackToast) return;
@@ -1642,56 +1601,6 @@ toggleBtn.addEventListener("click", () => {
     }
 
 });
-const toggle = document.getElementById("bot-toggle");
-const windowBox = document.getElementById("bot-window");
-const closeBtn = document.getElementById("bot-close");
-const minimizeBtn = document.getElementById("bot-minimize");
-const userInput = document.getElementById("user-input");
-const suggestionChips = document.querySelectorAll(".suggestion-chip");
-
-function openBot() {
-    windowBox.style.display = "flex";
-    windowBox.setAttribute("aria-hidden", "false");
-    requestAnimationFrame(() => windowBox.classList.add("open"));
-}
-function closeBot() {
-    windowBox.classList.remove("open");
-    windowBox.setAttribute("aria-hidden", "true");
-    setTimeout(() => { windowBox.style.display = "none"; }, 200);
-}
-function minimizeBot() {
-    if (!windowBox.classList.contains("open")) return;
-    windowBox.classList.remove("open");
-    windowBox.setAttribute("aria-hidden", "true");
-    setTimeout(() => { windowBox.style.display = "none"; }, 200);
-}
-
-toggle.onclick = () => {
-    windowBox.classList.contains("open") ? closeBot() : openBot();
-};
-closeBtn.onclick = closeBot;
-minimizeBtn.onclick = minimizeBot;
-
-suggestionChips.forEach(chip => {
-    chip.addEventListener("click", () => {
-        userInput.value = chip.textContent.trim();
-        userInput.dispatchEvent(new Event("input", { bubbles: true }));
-        userInput.focus();
-    });
-});
-
-userInput.addEventListener("input", () => {
-    userInput.style.height = "auto";
-    userInput.style.height = Math.min(userInput.scrollHeight, 100) + "px";
-});
-
-
-userInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        document.getElementById("send-btn").click();
-    }
-});
 function escapeHtml(value) {
     return String(value)
         .replace(/&/g, "&amp;")
@@ -1766,147 +1675,425 @@ function makeLinksClickable(text) {
     });
 }
 
-function appendMessage(text, sender = "bot") {
-    const chatBox = document.getElementById("chat-box");
-    const msg = document.createElement("div");
+/* =========================================================================
+   AyronAI assistant: one question at a time, no conversation history.
+   Flow: question fades in large -> docks into a compact card -> thinking
+   -> answer fades in. A new question fades the previous one out first.
+   ========================================================================= */
+(function initAyronAssistant() {
+    "use strict";
 
-    msg.className = `msg ${sender}`;
+    const toggle = document.getElementById("bot-toggle");
+    const win = document.getElementById("ayx-window");
+    if (!toggle || !win) return;
 
-    const content = sender === "bot" ? formatBotText(text) : escapeHtml(text);
+    const $ = id => document.getElementById(id);
+    const stage = $("ayx-stage");
+    const closeBtn = $("ayx-close");
+    const resetBtn = $("ayx-reset");
+    const input = $("ayx-input");
+    const sendBtn = $("ayx-send");
+    const modelSel = $("ayx-model");
+    const hero = $("ayx-hero-q");
+    const heroText = $("ayx-hero-text");
+    const heroGlow = hero.querySelector(".ayx-hero-glow");
+    const dock = $("ayx-question");
+    const dockText = $("ayx-q-text");
+    const thinking = $("ayx-thinking");
+    const thinkText = $("ayx-think-text");
+    const answer = $("ayx-answer");
+    const answerBody = $("ayx-answer-body");
+    const copyBtn = $("ayx-copy");
+    const newBtn = $("ayx-new");
+    const views = {
+        welcome: win.querySelector('[data-view="welcome"]'),
+        qa: win.querySelector('[data-view="qa"]')
+    };
 
-    const bubble = document.createElement("div");
-    bubble.className = "msg-bubble";
-    bubble.innerHTML = `<span class="message-copy">${content}</span>`;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+    const THINK_LINES = ["Reading the portfolio…", "Connecting the dots…", "Composing your answer…"];
+    const MAX_LEN = 500;
 
-    if (sender === "bot") {
-        const canvas = document.createElement("canvas");
-        canvas.className = "msg-canvas";
-        bubble.prepend(canvas);
+    const state = {
+        open: false,
+        run: 0,
+        view: "welcome",
+        controller: null,
+        thinkTimer: 0,
+        resetTimer: 0,
+        lastQuestion: "",
+        lastReply: ""
+    };
 
-        const ctx = canvas.getContext("2d");
-        const renderBubbleCanvas = () => {
-            const rect = bubble.getBoundingClientRect();
-            const dpr = window.devicePixelRatio || 1;
-            canvas.width = Math.max(160, rect.width) * dpr;
-            canvas.height = 92 * dpr;
-            canvas.style.width = `${Math.max(160, rect.width)}px`;
-            canvas.style.height = "92px";
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const reduced = () => motionQuery.matches;
+    const wait = ms => new Promise(resolve => setTimeout(resolve, reduced() ? Math.min(ms, 24) : ms));
 
-            const w = rect.width;
-            const h = 92;
-            const t = performance.now() * 0.001;
-
-            for (let i = 0; i < 18; i++) {
-                const x = ((i * 31 + (t * 24)) % (w + 40)) - 20;
-                const y = 18 + (i % 5) * 14 + Math.sin(t * 1.6 + i) * 12;
-                const radius = 2 + ((i % 3) * 1.2);
-                ctx.beginPath();
-                ctx.arc(x, y, radius, 0, Math.PI * 2);
-                ctx.fillStyle = i % 2 === 0 ? "rgba(255, 214, 102, 0.9)" : "rgba(111, 183, 255, 0.9)";
-                ctx.fill();
-            }
-
-            ctx.beginPath();
-            ctx.moveTo(0, h * 0.8);
-            for (let x = 0; x <= w; x += 20) {
-                const y = h * 0.72 + Math.sin(x * 0.07 + t * 2.2) * 12;
-                ctx.lineTo(x, y);
-            }
-            ctx.strokeStyle = "rgba(127, 214, 255, 0.42)";
-            ctx.lineWidth = 1.1;
-            ctx.stroke();
-        };
-
-        renderBubbleCanvas();
-        window.addEventListener("resize", renderBubbleCanvas, { passive: true });
-        bubble._bubbleCanvasRender = renderBubbleCanvas;
+    function animate(el, frames, options) {
+        if (!el || typeof el.animate !== "function" || reduced()) return null;
+        return el.animate(frames, Object.assign({ easing: EASE, fill: "both" }, options));
     }
 
-    const avatar = document.createElement("span");
-    avatar.className = "msg-avatar";
-    avatar.textContent = sender === "bot" ? "AI" : "🧑";
+    const finished = anim => (anim ? anim.finished.catch(() => {}) : Promise.resolve());
 
-    msg.appendChild(avatar);
-    msg.appendChild(bubble);
-    chatBox.appendChild(msg);
-    chatBox.scrollTop = chatBox.scrollHeight;
-
-    if (bubble._bubbleCanvasRender) {
-        requestAnimationFrame(() => {
-            const animate = () => {
-                if (!document.body.contains(bubble)) return;
-                bubble._bubbleCanvasRender();
-                requestAnimationFrame(animate);
-            };
-            requestAnimationFrame(animate);
-        });
+    function cancelAnims() {
+        for (let i = 0; i < arguments.length; i++) {
+            const el = arguments[i];
+            if (el && typeof el.getAnimations === "function") {
+                el.getAnimations().forEach(a => a.cancel());
+            }
+        }
     }
-}
-const sendBtn = document.getElementById("send-btn");
 
-function updateSendButtonState() {
-    const hasText = userInput.value.trim().length > 0;
-    sendBtn.disabled = !hasText;
-}
+    /* ---------- views ---------- */
 
+    async function fadeOutView(view) {
+        if (!view || view.hidden) return;
+        const a = animate(
+            view,
+            [
+                { opacity: 1, transform: "none", filter: "blur(0px)" },
+                { opacity: 0, transform: "translateY(-12px) scale(0.985)", filter: "blur(6px)" }
+            ],
+            { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
+        );
+        await finished(a);
+        view.hidden = true;
+        view.classList.remove("is-active");
+        if (a) a.cancel();
+    }
 
-userInput.addEventListener("input", () => {
-    userInput.style.height = "auto";
-    userInput.style.height = Math.min(userInput.scrollHeight, 100) + "px";
-    updateSendButtonState();
-});
-
-
-updateSendButtonState();
-
-
-function resetInputAfterSend() {
-    userInput.value = "";
-    userInput.style.height = "auto";
-    updateSendButtonState();
-    userInput.focus();
-}
-
-async function sendMessage() {
-    const message = userInput.value.trim();
-
-    if (!message) return;
-
-    appendMessage(message, "user");
-    resetInputAfterSend();
-
-    try {
-
-        const response = await fetch("/chat", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                message: message,
-                model: document.getElementById("ai-model").value
-            })
+    function revealView(name) {
+        Object.keys(views).forEach(key => {
+            if (key !== name) {
+                views[key].hidden = true;
+                views[key].classList.remove("is-active");
+            }
         });
+        const view = views[name];
+        view.hidden = false;
+        void view.offsetWidth;
+        view.classList.add("is-active");
+        state.view = name;
+        stage.scrollTop = 0;
+        if (name === "qa") {
+            const a = animate(view, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+            if (a) a.finished.then(() => a.cancel()).catch(() => {});
+        }
+    }
 
-        const data = await response.json();
+    function hardReset() {
+        state.run++;
+        if (state.controller) {
+            state.controller.abort();
+            state.controller = null;
+        }
+        clearInterval(state.thinkTimer);
+        cancelAnims(views.qa, views.welcome, hero, heroText, heroGlow, dock, thinking, answer);
+        hero.hidden = true;
+        thinking.hidden = true;
+        thinking.classList.remove("is-on");
+        answer.hidden = true;
+        answer.classList.remove("is-in");
+        answerBody.textContent = "";
+        dock.classList.add("is-pending");
+        revealView("welcome");
+        input.value = "";
+        autosize();
+    }
 
-        appendMessage(data.reply || "No response", "bot");
+    async function resetToWelcome() {
+        if (state.view === "welcome" && !views.welcome.hidden) {
+            input.focus({ preventScroll: true });
+            return;
+        }
+        const run = ++state.run;
+        if (state.controller) {
+            state.controller.abort();
+            state.controller = null;
+        }
+        clearInterval(state.thinkTimer);
+        await fadeOutView(views[state.view]);
+        if (run !== state.run) return;
+        cancelAnims(views.qa, hero, heroText, heroGlow, dock, thinking, answer);
+        hero.hidden = true;
+        thinking.hidden = true;
+        answer.hidden = true;
+        revealView("welcome");
+        input.focus({ preventScroll: true });
+    }
 
-    } catch (err) {
+    /* ---------- the question -> answer sequence ---------- */
 
-        console.error(err);
+    function prepareQuestion(q) {
+        cancelAnims(views.qa, hero, heroText, heroGlow, dock, thinking, answer);
+        const words = q.split(" ");
+        heroText.innerHTML = words
+            .map((w, i) => `<span class="w" style="--i:${Math.min(i, 28)}">${escapeHtml(w)}</span>`)
+            .join(" ");
+        heroText.style.fontSize =
+            q.length > 150 ? "1.02rem" : q.length > 90 ? "1.2rem" : q.length > 45 ? "1.38rem" : "";
+        hero.hidden = false;
+        dockText.textContent = q;
+        dock.classList.add("is-pending");
+        thinking.hidden = true;
+        thinking.classList.remove("is-on");
+        answer.hidden = true;
+        answer.classList.remove("is-in");
+        answerBody.textContent = "";
+        thinkText.textContent = THINK_LINES[0];
+    }
 
-        appendMessage(
-            "⚠ Unable to connect to AyronAI.",
-            "bot"
+    async function dockQuestion() {
+        const h = heroText.getBoundingClientRect();
+        const d = dock.getBoundingClientRect();
+        const dx = d.left + d.width / 2 - (h.left + h.width / 2);
+        const dy = d.top + d.height / 2 - (h.top + h.height / 2);
+
+        const aText = animate(
+            heroText,
+            [
+                { opacity: 1, transform: "translate(0px, 0px) scale(1)", filter: "blur(0px)" },
+                { opacity: 0, transform: `translate(${dx}px, ${dy}px) scale(0.5)`, filter: "blur(3px)" }
+            ],
+            { duration: 780 }
+        );
+        const aGlow = animate(heroGlow, [{ opacity: 1 }, { opacity: 0 }], { duration: 600 });
+
+        dock.classList.remove("is-pending");
+        const aDock = animate(
+            dock,
+            [
+                { opacity: 0, transform: "translateY(12px) scale(0.97)" },
+                { opacity: 1, transform: "none" }
+            ],
+            { duration: 560, delay: 320, fill: "backwards" }
         );
 
+        await Promise.all([finished(aText), finished(aGlow), finished(aDock)]);
+        hero.hidden = true;
+        cancelAnims(heroText, heroGlow, dock);
     }
-}
 
-sendBtn.addEventListener("click", sendMessage);
+    function startThinking() {
+        thinking.hidden = false;
+        void thinking.offsetWidth;
+        thinking.classList.add("is-on");
+        let i = 0;
+        clearInterval(state.thinkTimer);
+        state.thinkTimer = setInterval(() => {
+            i = (i + 1) % THINK_LINES.length;
+            thinkText.classList.add("is-swap");
+            setTimeout(() => {
+                thinkText.textContent = THINK_LINES[i];
+                thinkText.classList.remove("is-swap");
+            }, 240);
+        }, 1700);
+    }
+
+    async function stopThinking() {
+        clearInterval(state.thinkTimer);
+        if (thinking.hidden) return;
+        thinking.classList.remove("is-on");
+        await wait(320);
+        thinking.hidden = true;
+    }
+
+    function renderAnswer(result) {
+        const html = result.ok ? formatBotText(result.text) : `<p>${escapeHtml(result.text)}</p>`;
+        const tpl = document.createElement("template");
+        tpl.innerHTML = html;
+        const blocks = Array.from(tpl.content.children);
+        blocks.forEach((el, i) => {
+            el.classList.add("ayx-blk");
+            el.style.setProperty("--d", String(Math.min(i, 12)));
+        });
+        answerBody.replaceChildren(tpl.content);
+        answer.classList.toggle("is-error", !result.ok);
+        answer.style.setProperty("--actions-delay", (0.45 + Math.min(blocks.length, 12) * 0.07).toFixed(2) + "s");
+        state.lastReply = result.text;
+        copyBtn.textContent = "Copy";
+        answer.hidden = false;
+        answer.classList.remove("is-in");
+        void answer.offsetWidth;
+        answer.classList.add("is-in");
+        stage.scrollTo({ top: 0 });
+    }
+
+    async function fetchReply(message, signal) {
+        try {
+            const res = await fetch("/chat", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ message, model: modelSel.value }),
+                signal
+            });
+            const data = await res.json().catch(() => null);
+            if (data && data.reply) return { ok: true, text: String(data.reply) };
+            throw new Error("Empty reply (HTTP " + res.status + ")");
+        } catch (err) {
+            if (err && err.name === "AbortError") return { aborted: true };
+            console.error(err);
+            return { ok: false, text: "I couldn’t reach AyronAI just now. Please try again in a moment." };
+        }
+    }
+
+    async function ask(raw) {
+        const q = String(raw || "").replace(/\s+/g, " ").trim().slice(0, MAX_LEN);
+        if (!q) return;
+
+        const run = ++state.run;
+        const stale = () => run !== state.run;
+        if (state.controller) state.controller.abort();
+        const controller = (state.controller = new AbortController());
+        clearInterval(state.thinkTimer);
+        state.lastQuestion = q;
+
+        // The request starts immediately; the animation runs while it is in flight.
+        const reply = fetchReply(q, controller.signal);
+
+        // 1. Fade out whatever is on stage (welcome, or the previous question and answer).
+        await fadeOutView(views[state.view]);
+        if (stale()) return;
+
+        // 2. The question appears large, word by word.
+        prepareQuestion(q);
+        revealView("qa");
+        await wait(Math.min(1500, 700 + q.split(" ").length * 55));
+        if (stale()) return;
+
+        // 3. It transforms into a compact, editable card.
+        await dockQuestion();
+        if (stale()) return;
+
+        // 4. Thinking, then the answer fades in.
+        startThinking();
+        const result = await reply;
+        if (stale() || result.aborted) return;
+        await stopThinking();
+        if (stale()) return;
+        renderAnswer(result);
+        if (state.controller === controller) state.controller = null;
+    }
+
+    /* ---------- open / close ---------- */
+
+    function openBot() {
+        if (state.open) return;
+        state.open = true;
+        clearTimeout(state.resetTimer);
+        win.classList.add("open");
+        win.setAttribute("aria-hidden", "false");
+        toggle.setAttribute("aria-expanded", "true");
+        setTimeout(() => {
+            if (state.open) input.focus({ preventScroll: true });
+        }, 420);
+    }
+
+    function closeBot() {
+        if (!state.open) return;
+        state.open = false;
+        win.classList.remove("open");
+        win.setAttribute("aria-hidden", "true");
+        toggle.setAttribute("aria-expanded", "false");
+        clearTimeout(state.resetTimer);
+        // Nothing is kept: the next time it opens it starts clean.
+        state.resetTimer = setTimeout(() => {
+            if (!state.open) hardReset();
+        }, 650);
+    }
+
+    toggle.setAttribute("aria-controls", "ayx-window");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", () => (state.open ? closeBot() : openBot()));
+    closeBtn.addEventListener("click", closeBot);
+    resetBtn.addEventListener("click", resetToWelcome);
+    newBtn.addEventListener("click", resetToWelcome);
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && state.open) closeBot();
+    });
+
+    /* ---------- input ---------- */
+
+    function autosize() {
+        input.style.height = "auto";
+        input.style.height = Math.min(input.scrollHeight, 96) + "px";
+        sendBtn.disabled = !input.value.trim();
+    }
+
+    function submit() {
+        const value = input.value;
+        if (!value.trim()) return;
+        input.value = "";
+        autosize();
+        ask(value);
+    }
+
+    input.addEventListener("input", autosize);
+    input.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            submit();
+        }
+    });
+    sendBtn.addEventListener("click", submit);
+    autosize();
+
+    win.querySelectorAll(".ayx-sug").forEach(btn => {
+        btn.addEventListener("click", () => ask(btn.dataset.q));
+        btn.addEventListener(
+            "pointermove",
+            e => {
+                const r = btn.getBoundingClientRect();
+                btn.style.setProperty("--sx", (e.clientX - r.left).toFixed(0) + "px");
+            },
+            { passive: true }
+        );
+    });
+
+    // Click the docked question to bring it back into the input and tweak it.
+    dock.addEventListener("click", () => {
+        input.value = state.lastQuestion;
+        autosize();
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(input.value.length, input.value.length);
+    });
+
+    copyBtn.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(state.lastReply);
+            copyBtn.textContent = "Copied ✓";
+        } catch (err) {
+            copyBtn.textContent = "Copy failed";
+        }
+        setTimeout(() => {
+            copyBtn.textContent = "Copy";
+        }, 1600);
+    });
+
+    /* ---------- pointer spotlight ---------- */
+
+    let spotRaf = 0;
+    let spotX = 0;
+    let spotY = 0;
+    win.addEventListener(
+        "pointermove",
+        e => {
+            spotX = e.clientX;
+            spotY = e.clientY;
+            if (spotRaf) return;
+            spotRaf = requestAnimationFrame(() => {
+                spotRaf = 0;
+                const r = win.getBoundingClientRect();
+                win.style.setProperty("--mx", (spotX - r.left).toFixed(0) + "px");
+                win.style.setProperty("--my", (spotY - r.top).toFixed(0) + "px");
+            });
+        },
+        { passive: true }
+    );
+
+    window.__AYX__ = { ask, open: openBot, close: closeBot, state };
+})();
 (function () {
     const canvas = document.getElementById('footer-bubble-canvas');
     if (!canvas) return;
@@ -2024,22 +2211,33 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     const wrapper = canvas.parentElement;
 
     const BUFFER = 100;
+    const TAU = Math.PI * 2;
+    const BUCKET_STYLES = [
+        'rgba(255,255,255,0.18)',
+        'rgba(255,255,255,0.26)',
+        'rgba(255,255,255,0.34)',
+        'rgba(255,255,255,0.42)'
+    ];
     let W, H, dpr;
     let particles = [];
     const mouse = { x: -9999, y: -9999, targetX: -9999, targetY: -9999 };
     const REPEL_RADIUS = 170;
+    const REPEL_RADIUS_SQ = REPEL_RADIUS * REPEL_RADIUS;
+    let dirty = true;
+    let resizeTimer = 0;
 
     function resize() {
         const rect = wrapper.getBoundingClientRect();
         W = rect.width + BUFFER * 2;
         H = rect.height + BUFFER * 2;
-        dpr = window.devicePixelRatio || 1;
+        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         canvas.width = Math.round(W * dpr);
         canvas.height = Math.round(H * dpr);
         canvas.style.width = W + 'px';
         canvas.style.height = H + 'px';
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         initParticles(rect.width, rect.height);
+        dirty = true;
     }
 
     function initParticles(baseW, baseH) {
@@ -2063,24 +2261,28 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
                     homeX: x, homeY: y,
                     dispX: 0, dispY: 0,
                     r: r,
-                    alpha: Math.random() * 0.3 + 0.15
+                    bucket: Math.min(3, Math.floor(Math.random() * 4))
                 });
             }
         }
     }
 
     function frame() {
-        ctx.clearRect(0, 0, W, H);
         mouse.x += (mouse.targetX - mouse.x) * 0.35;
         mouse.y += (mouse.targetY - mouse.y) * 0.35;
 
-        particles.forEach(p => {
+        const mouseOff = mouse.targetX < -1000;
+        let anyActive = false;
+
+        for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
             const dx = p.homeX - mouse.x;
             const dy = p.homeY - mouse.y;
-            const dist = Math.sqrt(dx * dx + dy * dy);
+            const distSq = dx * dx + dy * dy;
             let tx = 0, ty = 0;
 
-            if (dist < REPEL_RADIUS) {
+            if (distSq < REPEL_RADIUS_SQ) {
+                const dist = Math.sqrt(distSq);
                 const force = Math.pow(1 - dist / REPEL_RADIUS, 2);
                 const angle = Math.atan2(dy, dx);
                 const push = force * (REPEL_RADIUS * 0.6 + p.r * 2);
@@ -2088,27 +2290,56 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
                 ty = Math.sin(angle) * push;
             }
 
-            p.dispX += (tx - p.dispX) * 0.35;   // was 0.35
-            p.dispY += (ty - p.dispY) * 0.35; 
+            p.dispX += (tx - p.dispX) * 0.35;
+            p.dispY += (ty - p.dispY) * 0.35;
 
+            if (Math.abs(p.dispX) >= 0.05 || Math.abs(p.dispY) >= 0.05) {
+                anyActive = true;
+            }
+        }
+
+        if (!dirty && !anyActive && mouseOff) {
+            return;
+        }
+
+        ctx.clearRect(0, 0, W, H);
+        for (let b = 0; b < 4; b++) {
             ctx.beginPath();
-            ctx.arc(p.homeX + p.dispX, p.homeY + p.dispY, p.r, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(255,255,255,${p.alpha})`;
-            ctx.fill();
-        });
+            let hasAny = false;
+            for (let i = 0; i < particles.length; i++) {
+                const p = particles[i];
+                if (p.bucket !== b) continue;
+                hasAny = true;
+                const px = p.homeX + p.dispX;
+                const py = p.homeY + p.dispY;
+                ctx.moveTo(px + p.r, py);
+                ctx.arc(px, py, p.r, 0, TAU);
+            }
+            if (hasAny) {
+                ctx.fillStyle = BUCKET_STYLES[b];
+                ctx.fill();
+            }
+        }
+
+        dirty = anyActive || !mouseOff;
     }
 
     wrapper.addEventListener('mousemove', e => {
         const rect = canvas.getBoundingClientRect();
         mouse.targetX = e.clientX - rect.left;
         mouse.targetY = e.clientY - rect.top;
-    });
+        dirty = true;
+    }, { passive: true });
     wrapper.addEventListener('mouseleave', () => {
         mouse.targetX = -9999;
         mouse.targetY = -9999;
+        dirty = true;
     });
 
-    window.addEventListener('resize', resize);
+    window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(resize, 120);
+    }, { passive: true });
     resize();
     createVisibilityLoop(wrapper || canvas, frame).start();
 })();
@@ -2125,22 +2356,45 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     const projectLinksTrack = document.querySelector('.project-links-track');
     const projectLinks = Array.from(document.querySelectorAll('[data-project-link]'));
     const carouselWrapper = stage.parentElement;
+    const motionGraphics = carouselWrapper.querySelector('.project-motion-graphics');
+    const scrollCue = carouselWrapper.querySelector('.project-scroll-cue');
     const projectCounter = document.getElementById('projectCounterCurrent');
     const total = cards.length;
     const mobileCarousel = window.matchMedia('(max-width: 700px)');
+    const motionTarget = motionGraphics || carouselWrapper;
+    let linkStep = projectLinksTrack ? projectLinksTrack.clientWidth / (total + 1) : 0;
+
+    function measure() {
+        linkStep = projectLinksTrack ? projectLinksTrack.clientWidth / (total + 1) : 0;
+    }
+
+    let colorRaf = 0;
+    let pendingClientX = 0;
+    let pendingClientY = 0;
+
+    function applyColor() {
+        colorRaf = 0;
+        const rect = carouselWrapper.getBoundingClientRect();
+        const x = Math.max(0, Math.min(100, ((pendingClientX - rect.left) / Math.max(1, rect.width)) * 100));
+        const y = Math.max(0, Math.min(100, ((pendingClientY - rect.top) / Math.max(1, rect.height)) * 100));
+        motionTarget.style.setProperty('--motion-cursor-x', `${x.toFixed(2)}%`);
+        motionTarget.style.setProperty('--motion-cursor-y', `${y.toFixed(2)}%`);
+    }
 
     function moveMotionColor(event) {
-        const rect = carouselWrapper.getBoundingClientRect();
-        const x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
-        const y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
-        carouselWrapper.style.setProperty('--motion-cursor-x', `${x}%`);
-        carouselWrapper.style.setProperty('--motion-cursor-y', `${y}%`);
+        pendingClientX = event.clientX;
+        pendingClientY = event.clientY;
+        if (!colorRaf) colorRaf = requestAnimationFrame(applyColor);
     }
 
     carouselWrapper.addEventListener('pointermove', moveMotionColor, { passive: true });
     carouselWrapper.addEventListener('pointerleave', () => {
-        carouselWrapper.style.removeProperty('--motion-cursor-x');
-        carouselWrapper.style.removeProperty('--motion-cursor-y');
+        if (colorRaf) {
+            cancelAnimationFrame(colorRaf);
+            colorRaf = 0;
+        }
+        motionTarget.style.removeProperty('--motion-cursor-x');
+        motionTarget.style.removeProperty('--motion-cursor-y');
     });
 
     cards.forEach((_, i) => {
@@ -2153,6 +2407,7 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     let activeFloat = 0;
     let visualFloat = 0;
     let layoutFrame = null;
+    let lastTs = 0;
     let ticking = false;
     let dragStartX = null;
     let dragStartY = 0;
@@ -2161,59 +2416,109 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
     let suppressClick = false;
     const angleStep = 360 / total;
 
+    // Position cards in 3D once; only stage rotation & per-card depth state update on scroll
+    cards.forEach((card, i) => {
+        card.style.transform = `translateY(-50%) rotateY(${i * angleStep}deg) translateZ(var(--carousel-radius))`;
+    });
+
+    const cardState = cards.map(() => ({ z: null, active: null }));
+    const linkState = projectLinks.map(link => ({
+        index: Number(link.dataset.projectLink),
+        z: null,
+        active: null
+    }));
+    let lastNearest = -1;
+    let lastMotionProgress = -1;
+
     function layout(pos) {
         stage.style.transform = `rotateY(${-pos * angleStep}deg)`;
         const motionProgress = Math.max(0, Math.min(1, pos / Math.max(1, total - 1)));
-        carouselWrapper.style.setProperty('--motion-progress', motionProgress.toFixed(4));
-        carouselWrapper.style.setProperty('--motion-word-left', `${(0.5 - motionProgress) * 28}vw`);
-        carouselWrapper.style.setProperty('--motion-word-right', `${(motionProgress - 0.5) * 28}vw`);
-        carouselWrapper.style.setProperty('--motion-word-opacity', `${0.55 + motionProgress * 0.45}`);
-        carouselWrapper.style.setProperty('--motion-frame-scale', `${0.8 + motionProgress * 0.38}`);
-        carouselWrapper.style.setProperty('--motion-frame-rotate', `${-12 + motionProgress * 54}deg`);
-        carouselWrapper.style.setProperty('--motion-orbit-one-rotate', `${24 + motionProgress * 155}deg`);
-        carouselWrapper.style.setProperty('--motion-orbit-one-scale', `${0.92 + motionProgress * 0.12}`);
-        carouselWrapper.style.setProperty('--motion-orbit-two-rotate', `${-45 - motionProgress * 115}deg`);
-        carouselWrapper.style.setProperty('--motion-orbit-two-scale', `${1.08 - motionProgress * 0.14}`);
-        carouselWrapper.style.setProperty('--motion-line-position', `${motionProgress * 135}%`);
-        cards.forEach((card, i) => {
+        if (Math.abs(motionProgress - lastMotionProgress) > 0.0005) {
+            carouselWrapper.style.setProperty('--motion-progress', motionProgress.toFixed(4));
+            lastMotionProgress = motionProgress;
+        }
+        if (motionGraphics) {
+            const ms = motionGraphics.style;
+            ms.setProperty('--motion-word-left', `${((0.5 - motionProgress) * 28).toFixed(3)}vw`);
+            ms.setProperty('--motion-word-right', `${((motionProgress - 0.5) * 28).toFixed(3)}vw`);
+            ms.setProperty('--motion-word-opacity', `${(0.55 + motionProgress * 0.45).toFixed(3)}`);
+            ms.setProperty('--motion-frame-scale', `${(0.8 + motionProgress * 0.38).toFixed(4)}`);
+            ms.setProperty('--motion-frame-rotate', `${(-12 + motionProgress * 54).toFixed(2)}deg`);
+            ms.setProperty('--motion-orbit-one-rotate', `${(24 + motionProgress * 155).toFixed(2)}deg`);
+            ms.setProperty('--motion-orbit-one-scale', `${(0.92 + motionProgress * 0.12).toFixed(4)}`);
+            ms.setProperty('--motion-orbit-two-rotate', `${(-45 - motionProgress * 115).toFixed(2)}deg`);
+            ms.setProperty('--motion-orbit-two-scale', `${(1.08 - motionProgress * 0.14).toFixed(4)}`);
+        }
+        if (scrollCue) {
+            scrollCue.style.setProperty('--motion-line-position', `${(motionProgress * 135).toFixed(2)}%`);
+        }
+
+        for (let i = 0; i < cards.length; i++) {
+            const card = cards[i];
+            const st = cardState[i];
             const rawOffset = i - pos;
             const offset = ((rawOffset + total / 2) % total + total) % total - total / 2;
             const absOffset = Math.abs(offset);
-            card.style.transform = `translateY(-50%) rotateY(${i * angleStep}deg) translateZ(var(--carousel-radius))`;
-            card.style.opacity = Math.max(0.42, 1 - absOffset * 0.18);
-            card.style.zIndex = Math.round(100 - absOffset * 10);
-            card.style.filter = `brightness(${Math.max(0.58, 1 - absOffset * 0.12)})`;
-            card.style.pointerEvents = absOffset < 0.5 ? 'auto' : 'none';
-            card.style.setProperty('--project-parallax', `${-offset * 24}px`);
-            card.classList.toggle('is-active', absOffset < 0.5);
-        });
+            const zIdx = Math.round(100 - absOffset * 10);
+            const isActive = absOffset < 0.5;
+            const dimVal = 1 - Math.max(0.58, 1 - absOffset * 0.12);
+
+            card.style.opacity = Math.max(0.42, 1 - absOffset * 0.18).toFixed(3);
+            card.style.setProperty('--card-dim', dimVal.toFixed(3));
+            card.style.setProperty('--project-parallax', `${(-offset * 24).toFixed(2)}px`);
+
+            if (st.z !== zIdx) {
+                card.style.zIndex = zIdx;
+                st.z = zIdx;
+            }
+            if (st.active !== isActive) {
+                card.style.pointerEvents = isActive ? 'auto' : 'none';
+                card.classList.toggle('is-active', isActive);
+                st.active = isActive;
+            }
+        }
 
         const nearest = ((Math.round(pos) % total) + total) % total;
-        if (projectCounter) projectCounter.textContent = String(nearest + 1).padStart(2, '0');
-        const linkStep = projectLinksTrack.clientWidth / (total + 1);
-        dots.forEach((d, i) => d.classList.toggle('active', i === nearest));
-        projectLinks.forEach(link => {
-            const index = Number(link.dataset.projectLink);
-            const rawOffset = index - pos;
+        if (nearest !== lastNearest) {
+            lastNearest = nearest;
+            if (projectCounter) projectCounter.textContent = String(nearest + 1).padStart(2, '0');
+            for (let i = 0; i < dots.length; i++) {
+                dots[i].classList.toggle('active', i === nearest);
+            }
+        }
+
+        const isMobile = mobileCarousel.matches;
+        for (let i = 0; i < projectLinks.length; i++) {
+            const link = projectLinks[i];
+            const ls = linkState[i];
+            const rawOffset = ls.index - pos;
             const offset = ((rawOffset + total / 2) % total + total) % total - total / 2;
             const absOffset = Math.abs(offset);
-            link.style.transform = mobileCarousel.matches
-                ? `translateY(${offset * 2}px) scale(${1 - absOffset * 0.025})`
-                : `translate(-50%, -50%) translateX(${offset * linkStep}px) translateZ(${-absOffset * 18}px) rotateY(${-offset * 9}deg)`;
-            link.style.opacity = Math.max(0.42, 1 - absOffset * 0.18);
-            link.style.zIndex = Math.round(100 - absOffset * 10);
-            link.style.filter = `brightness(${Math.max(0.58, 1 - absOffset * 0.12)})`;
-            const isActive = index === nearest;
-            link.classList.toggle('active', isActive);
-            // Link cards overlap while the carousel rotates. Only let the
-            // centered project's link receive pointer or keyboard input.
-            link.style.pointerEvents = isActive ? 'auto' : 'none';
-            link.tabIndex = isActive ? 0 : -1;
-            link.setAttribute('aria-hidden', String(!isActive));
-        });
+            const zIdx = Math.round(100 - absOffset * 10);
+            const isActive = ls.index === nearest;
+
+            link.style.transform = isMobile
+                ? `translateY(${(offset * 2).toFixed(2)}px) scale(${(1 - absOffset * 0.025).toFixed(4)})`
+                : `translate(-50%, -50%) translateX(${(offset * linkStep).toFixed(2)}px) translateZ(${(-absOffset * 18).toFixed(2)}px) rotateY(${(-offset * 9).toFixed(2)}deg)`;
+            link.style.opacity = Math.max(0.42, 1 - absOffset * 0.18).toFixed(3);
+
+            if (ls.z !== zIdx) {
+                link.style.zIndex = zIdx;
+                ls.z = zIdx;
+            }
+            if (ls.active !== isActive) {
+                link.classList.toggle('active', isActive);
+                // Link cards overlap while the carousel rotates. Only let the
+                // centered project's link receive pointer or keyboard input.
+                link.style.pointerEvents = isActive ? 'auto' : 'none';
+                link.tabIndex = isActive ? 0 : -1;
+                link.setAttribute('aria-hidden', String(!isActive));
+                ls.active = isActive;
+            }
+        }
     }
 
-    function animateLayout() {
+    function animateLayout(now) {
         const distance = activeFloat - visualFloat;
 
         if (Math.abs(distance) < 0.001) {
@@ -2223,15 +2528,19 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
             return;
         }
 
-        // Ease the carousel toward the scroll position instead of snapping
-        // its rotation on every scroll event.
-        visualFloat += distance * 0.14;
+        const curNow = now || performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (curNow - (lastTs || curNow)) * 0.001));
+        lastTs = curNow;
+
+        // Frame-rate-independent critically smooth damping toward target scroll position
+        visualFloat += distance * (1 - Math.exp(-dt * 9));
         layout(visualFloat);
         layoutFrame = requestAnimationFrame(animateLayout);
     }
 
     function requestLayout() {
         if (layoutFrame === null) {
+            lastTs = performance.now();
             layoutFrame = requestAnimationFrame(animateLayout);
         }
     }
@@ -2279,8 +2588,14 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
         }
     }, { passive: true });
 
-    window.addEventListener('resize', updateFromScroll);
-    mobileCarousel.addEventListener('change', updateFromScroll);
+    window.addEventListener('resize', () => {
+        measure();
+        updateFromScroll();
+    });
+    mobileCarousel.addEventListener('change', () => {
+        measure();
+        updateFromScroll();
+    });
 
     function scrollToIndex(index) {
         const scrollableDist = scrollSection.offsetHeight - window.innerHeight;
@@ -2358,6 +2673,7 @@ p.dispY += (targetDispY - p.dispY) * 0.35;
         if (e.key === 'ArrowRight') scrollToIndex(Math.min(total - 1, Math.round(activeFloat) + 1));
     });
 
+    measure();
     updateFromScroll();
 })();
 
@@ -2408,6 +2724,16 @@ class CardAurora {
             ctx.arc(cx, cy, r, 0, Math.PI * 2);
             ctx.fill();
         });
+
+
+        ctx.globalAlpha = 0.035;
+        for (let i = 0; i < 60; i++) {
+            const x = Math.random() * this.W;
+            const y = Math.random() * this.H;
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(x, y, 1, 1);
+        }
+        ctx.globalAlpha = 1;
 
         this.t++;
     }
@@ -2644,35 +2970,22 @@ class CardAurora {
 (function () {
     const canvas = document.getElementById('internship-canvas');
     const section = document.getElementById('internship');
-    const card = section ? section.querySelector('.internship-card') : null;
-    if (!canvas || !section || !card) return;
+    if (!canvas || !section) return;
 
     const ctx = canvas.getContext('2d');
-    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let W = 0, H = 0, dpr = 1;
-    let simTime = 0;
-    let lastTs = 0;
-
-    // Smooth cursor state inside the Experience/Internship card
-    const ptr = { tx: 0.5, ty: 0.5, x: 0.5, y: 0.5, active: 0, tActive: 0 };
-
-    const orbs = [
-        { bx: 0.22, by: 0.28, rx: 0.16, ry: 0.14, sx: 0.34, sy: 0.26, rad: 0.62, color: 'rgba(29, 169, 192, 0.24)' },
-        { bx: 0.78, by: 0.70, rx: 0.18, ry: 0.15, sx: 0.28, sy: 0.36, rad: 0.58, color: 'rgba(127, 92, 255, 0.22)' },
-        { bx: 0.52, by: 0.48, rx: 0.20, ry: 0.12, sx: 0.22, sy: 0.31, rad: 0.52, color: 'rgba(126, 232, 245, 0.14)' }
-    ];
-
-    const ribbons = [
-        { yFrac: 0.34, amp: 24, freq: 0.0085, speed: 0.85, phase: 0.0, width: 1.8, color: 'rgba(126, 232, 245, 0.28)', fill: 'rgba(29, 169, 192, 0.05)' },
-        { yFrac: 0.52, amp: 30, freq: 0.0068, speed: -0.68, phase: 1.8, width: 1.5, color: 'rgba(167, 139, 250, 0.26)', fill: 'rgba(127, 92, 255, 0.05)' },
-        { yFrac: 0.68, amp: 20, freq: 0.0105, speed: 1.05, phase: 3.4, width: 1.3, color: 'rgba(0, 229, 255, 0.20)', fill: 'rgba(0, 229, 255, 0.035)' }
-    ];
+    const isMobile = window.innerWidth < 600;
+    let W, H, dpr, particles = [];
+    let rafId = null;
+    let start = null;
+    let hasPlayed = false;
+    let fontReady = false;
+    let pendingPlay = false;
 
     function resize() {
         const rect = section.getBoundingClientRect();
-        W = Math.max(1, rect.width);
-        H = Math.max(1, rect.height);
-        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        W = rect.width;
+        H = rect.height;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = Math.round(W * dpr);
         canvas.height = Math.round(H * dpr);
         canvas.style.width = W + 'px';
@@ -2680,128 +2993,173 @@ class CardAurora {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
-    function drawFluid(ts) {
-        if (!lastTs) lastTs = ts;
-        const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) * 0.001));
-        lastTs = ts;
-        if (!reducedMotion) simTime += dt;
 
-        const damp = 1 - Math.exp(-dt * 5.5);
-        ptr.x += (ptr.tx - ptr.x) * damp;
-        ptr.y += (ptr.ty - ptr.y) * damp;
-        ptr.active += (ptr.tActive - ptr.active) * damp;
+    function getTextPoints(text, gap) {
+        const off = document.createElement('canvas');
+        off.width = Math.max(1, Math.round(W));
+        off.height = Math.max(1, Math.round(H));
+        const octx = off.getContext('2d');
 
+        let fontSize = Math.min(W / 5.5, H * 0.55);
+        const maxWidth = W * 0.92;
+
+        for (let i = 0; i < 20; i++) {
+            octx.font = `700 ${fontSize}px Orbitron, sans-serif`;
+            const w = octx.measureText(text).width;
+            if (w <= maxWidth || fontSize < 10) break;
+            fontSize *= (maxWidth / w) * 0.98;
+        }
+
+        octx.clearRect(0, 0, off.width, off.height);
+        octx.fillStyle = '#fff';
+        octx.font = `700 ${fontSize}px Orbitron, sans-serif`;
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillText(text, off.width / 2, off.height / 2);
+
+        const data = octx.getImageData(0, 0, off.width, off.height).data;
+        const points = [];
+        for (let y = 0; y < off.height; y += gap) {
+            for (let x = 0; x < off.width; x += gap) {
+                if (data[(y * off.width + x) * 4 + 3] > 128) points.push({ x, y });
+            }
+        }
+        return points;
+    }
+
+    const FORM_MS        = 1000;
+    const BASE_DELAY     = 30;
+    const DIST_FACTOR    = isMobile ? 0.35 : 0.45;
+    const MAX_RAND_DELAY = isMobile ? 80 : 130;
+
+    function initParticles() {
+        const gap = isMobile ? 4 : 3;
+        const points = getTextPoints('EXPERIENCE', gap);
+
+        const cx = W / 2, cy = H / 2;
+        particles = points.map(p => {
+            const angle = Math.random() * Math.PI * 2;
+            const dist  = Math.max(W, H) * (0.4 + Math.random() * 0.3);
+            const distFromCenter = Math.hypot(p.x - cx, p.y - cy);
+            return {
+                x: cx + Math.cos(angle) * dist,
+                y: cy + Math.sin(angle) * dist,
+                tx: p.x, ty: p.y,
+                r: Math.random() * 1.2 + 0.9,
+                delay: BASE_DELAY + distFromCenter * DIST_FACTOR + Math.random() * MAX_RAND_DELAY
+            };
+        });
+    }
+
+    function easeOutQuint(t) { return 1 - Math.pow(1 - t, 5); }
+
+    function drawParticleAt(x, y, r, glow) {
+        ctx.beginPath();
+        ctx.arc(x, y, r * 1.8, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(29,169,192,${glow * 0.22})`;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(230,245,255,${glow})`;
+        ctx.fill();
+    }
+
+    function drawStatic() {
+        ctx.clearRect(0, 0, W, H);
+        particles.forEach(p => drawParticleAt(p.tx, p.ty, p.r, 1));
+    }
+
+    function animate(ts) {
+        if (!start) start = ts;
+        const elapsed = ts - start;
         ctx.clearRect(0, 0, W, H);
 
-        // Soft drifting volumetric aurora mesh
-        const maxDim = Math.max(W, H);
-        ctx.globalCompositeOperation = 'screen';
-        for (let i = 0; i < orbs.length; i++) {
-            const o = orbs[i];
-            const ox = (o.bx + Math.sin(simTime * o.sx + i * 1.4) * o.rx + (ptr.x - 0.5) * 0.14 * ptr.active) * W;
-            const oy = (o.by + Math.cos(simTime * o.sy + i * 2.1) * o.ry + (ptr.y - 0.5) * 0.14 * ptr.active) * H;
-            const r = o.rad * maxDim;
-            const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, r);
-            g.addColorStop(0, o.color);
-            g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.arc(ox, oy, r, 0, Math.PI * 2);
-            ctx.fill();
+        let allDone = true;
+        particles.forEach(p => {
+            const localT = (elapsed - p.delay) / FORM_MS;
+            const t = Math.max(0, Math.min(1, localT));
+            if (t < 1) allDone = false;
+            const eased = easeOutQuint(t);
+            const x = p.x + (p.tx - p.x) * eased;
+            const y = p.y + (p.ty - p.y) * eased;
+            const glow = 0.4 + eased * 0.6;
+            drawParticleAt(x, y, p.r, glow);
+        });
+
+        if (!allDone) {
+            rafId = requestAnimationFrame(animate);
+        } else {
+            rafId = null;
+            hasPlayed = true;
         }
-
-        // Interactive cursor luminous aura
-        if (ptr.active > 0.01) {
-            const cx = ptr.x * W;
-            const cy = ptr.y * H;
-            const cr = maxDim * 0.36;
-            const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr);
-            cg.addColorStop(0, `rgba(126, 232, 245, ${(0.18 * ptr.active).toFixed(3)})`);
-            cg.addColorStop(0.5, `rgba(127, 92, 255, ${(0.08 * ptr.active).toFixed(3)})`);
-            cg.addColorStop(1, 'rgba(0, 0, 0, 0)');
-            ctx.fillStyle = cg;
-            ctx.beginPath();
-            ctx.arc(cx, cy, cr, 0, Math.PI * 2);
-            ctx.fill();
-        }
-
-        // Flowing silk wave ribbons (smooth continuous strokes, zero dots)
-        const px = ptr.x * W;
-        const py = ptr.y * H;
-        const step = Math.max(10, Math.round(W / 44));
-        for (let r = 0; r < ribbons.length; r++) {
-            const rb = ribbons[r];
-            const baseY = rb.yFrac * H;
-            const pts = [];
-            for (let x = -step; x <= W + step; x += step) {
-                const wave1 = Math.sin(x * rb.freq + simTime * rb.speed + rb.phase) * rb.amp;
-                const wave2 = Math.cos(x * rb.freq * 0.55 - simTime * rb.speed * 0.6 + r) * (rb.amp * 0.45);
-                let cursorBend = 0;
-                if (ptr.active > 0.01) {
-                    const dx = x - px;
-                    const dy = baseY - py;
-                    const dist = Math.hypot(dx, dy);
-                    const influence = Math.exp(-(dist * dist) / (2 * 140 * 140));
-                    cursorBend = Math.sign(dy || 1) * influence * 26 * ptr.active;
-                }
-                pts.push({ x, y: baseY + wave1 + wave2 + cursorBend });
-            }
-
-            // Translucent ribbon wash underneath curve
-            ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            for (let i = 1; i < pts.length - 1; i++) {
-                const mx = (pts[i].x + pts[i + 1].x) * 0.5;
-                const my = (pts[i].y + pts[i + 1].y) * 0.5;
-                ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
-            }
-            ctx.lineTo(W + step, H);
-            ctx.lineTo(-step, H);
-            ctx.closePath();
-            ctx.fillStyle = rb.fill;
-            ctx.fill();
-
-            // Luminous silk edge highlight
-            ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            for (let i = 1; i < pts.length - 1; i++) {
-                const mx = (pts[i].x + pts[i + 1].x) * 0.5;
-                const my = (pts[i].y + pts[i + 1].y) * 0.5;
-                ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
-            }
-            ctx.lineWidth = rb.width;
-            ctx.strokeStyle = rb.color;
-            ctx.stroke();
-        }
-        ctx.globalCompositeOperation = 'source-over';
     }
 
-    section.addEventListener('pointermove', e => {
-        const rect = section.getBoundingClientRect();
-        ptr.tx = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
-        ptr.ty = Math.min(1, Math.max(0, (e.clientY - rect.top) / Math.max(1, rect.height)));
-        ptr.tActive = 1;
-    }, { passive: true });
+    function playIntro() {
+        if (hasPlayed || rafId) return;
+        resize();
+        initParticles();
+        if (!particles.length) return;
+        start = null;
+        rafId = requestAnimationFrame(animate);
+    }
 
-    section.addEventListener('pointerleave', () => {
-        ptr.tActive = 0;
-        ptr.tx = 0.5;
-        ptr.ty = 0.5;
+    function tryPlay() {
+        if (fontReady) playIntro();
+        else pendingPlay = true;
+    }
+
+    function isInView() {
+        const rect = section.getBoundingClientRect();
+        return rect.top < window.innerHeight * 0.9 && rect.bottom > window.innerHeight * 0.1;
+    }
+
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.load('700 100px Orbitron').then(() => {
+            fontReady = true;
+            if (pendingPlay) playIntro();
+        }).catch(() => {
+            fontReady = true;
+            if (pendingPlay) playIntro();
+        });
+        setTimeout(() => {
+            if (!fontReady) { fontReady = true; if (pendingPlay) playIntro(); }
+        }, 800);
+    } else {
+        fontReady = true;
+    }
+
+    window.addEventListener('resize', () => {
+        if (hasPlayed) {
+            resize();
+            initParticles();
+            drawStatic();
+        } else if (rafId) {
+            resize();
+        }
     });
 
-    window.addEventListener('resize', resize);
-    if (typeof ResizeObserver !== 'undefined') {
-        new ResizeObserver(resize).observe(section);
+    
+    let ticking = false;
+    function onScroll() {
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(() => {
+            if (!hasPlayed && isInView()) tryPlay();
+            ticking = false;
+        });
     }
+    window.addEventListener('scroll', onScroll, { passive: true });
 
-    resize();
-    if (reducedMotion) {
-        drawFluid(performance.now());
-    } else {
-        const loop = createVisibilityLoop(section, drawFluid, () => { lastTs = performance.now(); });
-        loop.start();
-        window.addEventListener('pagehide', () => loop.stop(), { once: true });
-    }
+    const io = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+            if (entry.isIntersecting) tryPlay();
+        });
+    }, { threshold: 0.05 });
+    io.observe(section);
+
+    
+    onScroll();
 })();
 (function initPortfolioCube(){
     const section = document.getElementById('portfolio-cube-section');
@@ -3102,45 +3460,6 @@ function resizeStage() {
 window.addEventListener('resize', resizeStage);
 resizeStage();
 window.addEventListener('load', resizeStage);
-
-    const character = document.getElementById('deskCharacter');
-    const pupils = character ? character.querySelectorAll('.character-pupil') : [];
-    if (character && pupils.length) {
-        let eyeFrame = 0;
-        let pointerX = 0;
-        let pointerY = 0;
-
-        function updateCharacterEyes() {
-            eyeFrame = 0;
-            const bounds = character.getBoundingClientRect();
-            const deltaX = pointerX - (bounds.left + bounds.width / 2);
-            const deltaY = pointerY - (bounds.top + bounds.height * 0.39);
-            const distance = Math.hypot(deltaX, deltaY);
-            const travel = Math.min(3.5, distance);
-            const x = distance ? deltaX / distance * travel : 0;
-            const y = distance ? deltaY / distance * travel : 0;
-
-            pupils.forEach(pupil => {
-                pupil.style.transform = `translate(${x}px, ${y}px)`;
-            });
-        }
-
-        function queueEyeUpdate(event) {
-            pointerX = event.clientX;
-            pointerY = event.clientY;
-            if (!eyeFrame) eyeFrame = requestAnimationFrame(updateCharacterEyes);
-        }
-
-        function resetCharacterEyes() {
-            pupils.forEach(pupil => {
-                pupil.style.transform = '';
-            });
-        }
-
-        window.addEventListener('pointermove', queueEyeUpdate, { passive: true });
-        window.addEventListener('blur', resetCharacterEyes);
-        document.addEventListener('pointerleave', resetCharacterEyes);
-    }
 
     const clockEl = document.getElementById('laptopClock');
     function tick() { if (clockEl) clockEl.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
@@ -3498,688 +3817,50 @@ in the navigation bar.`;
     });
 })();
 
-/* =========================================================================
-   Agentic Interactive Motion, Spring Cursor, Spotlight, Magnetic & Tilt UI
-   ========================================================================= */
-(function initAgenticMotionSystem() {
-    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const finePointer = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-
-    const diag = {
-        cursorEnabled: false,
-        cursorState: 'idle',
-        scrollProgress: 0,
-        spotlightCards: 0,
-        magneticTargets: 0,
-        tiltCards: 0,
-        swarmAgents: 0,
-        blueprintCards: 0
-    };
-    window.__AGENTIC_UI__ = diag;
-
-    const userPointer = { x: -999, y: -999, active: false };
-    if (!reducedMotion && finePointer) {
-        window.addEventListener('pointermove', e => {
-            userPointer.x = e.clientX;
-            userPointer.y = e.clientY;
-            userPointer.active = true;
-        }, { passive: true });
-        document.addEventListener('pointerleave', () => {
-            userPointer.active = false;
-        });
-    }
-
-    // 1. Top Luminous Scroll Progress Hairline
-    const progressBar = document.createElement('div');
-    progressBar.id = 'agentic-scroll-progress';
-    progressBar.setAttribute('aria-hidden', 'true');
-    document.body.appendChild(progressBar);
-
-    let targetScrollProg = 0;
-    let smoothScrollProg = 0;
-    let progRaf = 0;
-
-    function updateProgressTarget() {
-        const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-        targetScrollProg = Math.min(1, Math.max(0, window.scrollY / max));
-        if (!progRaf) progRaf = requestAnimationFrame(tickProgress);
-    }
-
-    function tickProgress() {
-        if (reducedMotion) {
-            smoothScrollProg = targetScrollProg;
+(function preloadDeferredAssets() {
+    function runWhenIdle(fn) {
+        if (typeof requestIdleCallback === 'function') {
+            requestIdleCallback(fn, { timeout: 1200 });
         } else {
-            smoothScrollProg += (targetScrollProg - smoothScrollProg) * 0.22;
+            setTimeout(fn, 200);
         }
-        progressBar.style.transform = `scaleX(${smoothScrollProg.toFixed(4)})`;
-        diag.scrollProgress = Number(smoothScrollProg.toFixed(3));
-        if (!reducedMotion && Math.abs(targetScrollProg - smoothScrollProg) > 0.0004) {
-            progRaf = requestAnimationFrame(tickProgress);
+    }
+
+    function startDecoding() {
+        const imgs = Array.from(document.images);
+        for (let i = 0; i < imgs.length; i++) {
+            if (imgs[i].getAttribute('loading') === 'lazy') {
+                imgs[i].loading = 'eager';
+            }
+        }
+        let cursor = 0;
+        function decodeBatch() {
+            const end = Math.min(imgs.length, cursor + 3);
+            for (let i = cursor; i < end; i++) {
+                const img = imgs[i];
+                if (typeof img.decode === 'function') {
+                    img.decode().catch(() => {});
+                }
+            }
+            cursor = end;
+            if (cursor < imgs.length) {
+                runWhenIdle(decodeBatch);
+            }
+        }
+        runWhenIdle(decodeBatch);
+    }
+
+    function scheduleStart() {
+        if (document.documentElement.classList.contains('intro-active')) {
+            window.addEventListener('intro-finished', () => runWhenIdle(startDecoding), { once: true });
         } else {
-            smoothScrollProg = targetScrollProg;
-            progressBar.style.transform = `scaleX(${smoothScrollProg.toFixed(4)})`;
-            progRaf = 0;
+            runWhenIdle(startDecoding);
         }
     }
 
-    window.addEventListener('scroll', updateProgressTarget, { passive: true });
-    window.addEventListener('resize', updateProgressTarget, { passive: true });
-    updateProgressTarget();
-
-    // 2. Smooth Stat Counter Animation on #experience (.resume-stat .stat-number)
-    if (!reducedMotion) {
-        const statEls = document.querySelectorAll('.resume-stat .stat-number');
-        const statObserver = new IntersectionObserver(entries => {
-            entries.forEach(entry => {
-                if (!entry.isIntersecting) return;
-                const el = entry.target;
-                if (el.dataset.counted) return;
-                el.dataset.counted = '1';
-                const raw = (el.textContent || '').trim();
-                const match = raw.match(/^(\d+)(.*)$/);
-                if (!match) return;
-                const targetVal = parseInt(match[1], 10);
-                const suffix = match[2] || '';
-                const start = performance.now();
-                const dur = 850;
-                function step(now) {
-                    const t = Math.min(1, (now - start) / dur);
-                    const eased = 1 - Math.pow(1 - t, 3);
-                    el.textContent = Math.max(1, Math.round(targetVal * eased)) + suffix;
-                    if (t < 1) requestAnimationFrame(step);
-                    else el.textContent = raw;
-                }
-                requestAnimationFrame(step);
-                statObserver.unobserve(el);
-            });
-        }, { threshold: 0.45 });
-        statEls.forEach(el => statObserver.observe(el));
+    if (document.readyState === 'complete') {
+        scheduleStart();
+    } else {
+        window.addEventListener('load', scheduleStart, { once: true });
     }
-
-    // 2B. Blueprint Corner Selection Frames & Reveal Assembly Flash
-    const BLUEPRINT_SEL = '.resume-card, .internship-card, .offer-letter-card, .college, .school, .leetcode-dashboard-card, .github-dashboard-card, .hackathon-card';
-    const blueprintEls = [];
-    const bpFocusTimers = new WeakMap();
-
-    function attachBlueprint(el) {
-        if (!el || el.classList.contains('agentic-blueprint-host')) return;
-        el.classList.add('agentic-blueprint-host');
-        if (!el.querySelector(':scope > .agentic-blueprint')) {
-            const frame = document.createElement('span');
-            frame.className = 'agentic-blueprint';
-            frame.setAttribute('aria-hidden', 'true');
-            frame.innerHTML = '<i></i><i></i><i></i><i></i>';
-            el.appendChild(frame);
-        }
-        blueprintEls.push(el);
-        diag.blueprintCards++;
-    }
-
-    document.querySelectorAll(BLUEPRINT_SEL).forEach(attachBlueprint);
-
-    if (!reducedMotion && blueprintEls.length) {
-        const bpObserver = new IntersectionObserver(entries => {
-            entries.forEach(entry => {
-                if (!entry.isIntersecting) return;
-                const el = entry.target;
-                if (el.dataset.bpRevealed) return;
-                el.dataset.bpRevealed = '1';
-                el.classList.add('is-assembling');
-                setTimeout(() => el.classList.remove('is-assembling'), 1150);
-                bpObserver.unobserve(el);
-            });
-        }, { threshold: 0.14 });
-        blueprintEls.forEach(el => bpObserver.observe(el));
-    }
-
-    function pulseBlueprintFocus(el, durationMs) {
-        if (!el) return;
-        const prev = bpFocusTimers.get(el);
-        if (prev) clearTimeout(prev);
-        el.classList.add('is-agent-focus');
-        const tid = setTimeout(() => {
-            el.classList.remove('is-agent-focus');
-            bpFocusTimers.delete(el);
-        }, durationMs);
-        bpFocusTimers.set(el, tid);
-    }
-
-    // 2C. Autonomous Multi-Agent Cursor Swarm (Ambient AI Builder Presence)
-    if (!reducedMotion) {
-        const AGENT_DEFS = [
-            { color: '#1da9c0', glow: 'rgba(29, 169, 192, 0.45)', role: 'layout' },
-            { color: '#7ee8f5', glow: 'rgba(126, 232, 245, 0.40)', role: 'motion' },
-            { color: '#7f5cff', glow: 'rgba(127, 92, 255, 0.45)', role: 'sync' },
-            { color: '#34d399', glow: 'rgba(52, 211, 153, 0.40)', role: 'audit' },
-            { color: '#f472b6', glow: 'rgba(244, 114, 182, 0.40)', role: 'render' },
-            { color: '#fbbf24', glow: 'rgba(251, 191, 36, 0.38)', role: 'shader' },
-            { color: '#60a5fa', glow: 'rgba(96, 165, 250, 0.42)', role: 'build' },
-            { color: '#c084fc', glow: 'rgba(192, 132, 252, 0.42)', role: 'ui' }
-        ];
-
-        const swarmCanvas = document.createElement('canvas');
-        swarmCanvas.id = 'agentic-swarm-canvas';
-        swarmCanvas.setAttribute('aria-hidden', 'true');
-        document.body.appendChild(swarmCanvas);
-        const sCtx = swarmCanvas.getContext('2d');
-
-        let swW = 0, swH = 0, swDpr = 1;
-        function resizeSwarmCanvas() {
-            swW = window.innerWidth;
-            swH = window.innerHeight;
-            swDpr = Math.min(window.devicePixelRatio || 1, 1.5);
-            swarmCanvas.width = Math.round(swW * swDpr);
-            swarmCanvas.height = Math.round(swH * swDpr);
-        }
-        resizeSwarmCanvas();
-
-        let visibleCardRects = [];
-        let targetRefreshTimer = 0;
-        function refreshSwarmTargets() {
-            visibleCardRects = [];
-            for (let i = 0; i < blueprintEls.length; i++) {
-                const el = blueprintEls[i];
-                const r = el.getBoundingClientRect();
-                if (r.width > 40 && r.height > 40 && r.bottom > 40 && r.top < swH - 40) {
-                    visibleCardRects.push({
-                        el,
-                        left: r.left,
-                        top: r.top,
-                        width: r.width,
-                        height: r.height
-                    });
-                }
-            }
-        }
-        function scheduleTargetRefresh() {
-            if (targetRefreshTimer) return;
-            targetRefreshTimer = setTimeout(() => {
-                targetRefreshTimer = 0;
-                refreshSwarmTargets();
-            }, 180);
-        }
-        window.addEventListener('scroll', scheduleTargetRefresh, { passive: true });
-        window.addEventListener('resize', () => {
-            resizeSwarmCanvas();
-            scheduleTargetRefresh();
-        }, { passive: true });
-        refreshSwarmTargets();
-
-        function pickAgentDestination(agentIndex) {
-            if (visibleCardRects.length > 0 && Math.random() < 0.68) {
-                const pick = visibleCardRects[(agentIndex + Math.floor(Math.random() * visibleCardRects.length)) % visibleCardRects.length];
-                // Aim at one of the 4 card corners or top/bottom borders so content stays clear
-                const corner = Math.floor(Math.random() * 4);
-                const padX = (corner === 0 || corner === 2) ? 14 : pick.width - 14;
-                const padY = (corner === 0 || corner === 1) ? 14 : pick.height - 14;
-                const jitterX = (Math.random() - 0.5) * 32;
-                const jitterY = (Math.random() - 0.5) * 18;
-                return {
-                    x: Math.max(24, Math.min(swW - 36, pick.left + padX + jitterX)),
-                    y: Math.max(24, Math.min(swH - 36, pick.top + padY + jitterY)),
-                    card: pick.el
-                };
-            }
-            // Peripheral roam keeping center hero text/cube clean
-            const onSide = Math.random() < 0.72;
-            const x = onSide
-                ? (Math.random() < 0.5 ? swW * (0.05 + Math.random() * 0.22) : swW * (0.73 + Math.random() * 0.22))
-                : swW * (0.12 + Math.random() * 0.76);
-            const y = swH * (0.1 + Math.random() * 0.8);
-            return { x, y, card: null };
-        }
-
-        const agents = AGENT_DEFS.map((def, idx) => {
-            const angle = (idx / AGENT_DEFS.length) * Math.PI * 2;
-            const orbitR = 72;
-            const startX = swW * 0.5 + Math.cos(angle) * orbitR;
-            const startY = swH * 0.45 + Math.sin(angle) * orbitR;
-            const dest = pickAgentDestination(idx);
-            return {
-                ...def,
-                idx,
-                x: startX,
-                y: startY,
-                vx: Math.cos(angle + Math.PI * 0.5) * 2.2,
-                vy: Math.sin(angle + Math.PI * 0.5) * 2.2,
-                tx: dest.x,
-                ty: dest.y,
-                targetCard: dest.card,
-                state: 'swirl',
-                stateTimer: 0.75 + idx * 0.08,
-                orbitAngle: angle,
-                labelAlpha: 0,
-                seed: idx * 1.91 + 0.5,
-                trail: []
-            };
-        });
-        diag.swarmAgents = agents.length;
-
-        function triggerSwarmBootSwirl() {
-            refreshSwarmTargets();
-            agents.forEach((ag, idx) => {
-                const angle = (idx / agents.length) * Math.PI * 2;
-                ag.x = swW * 0.5 + Math.cos(angle) * 58;
-                ag.y = swH * 0.45 + Math.sin(angle) * 58;
-                ag.orbitAngle = angle;
-                ag.state = 'swirl';
-                ag.stateTimer = 0.85 + idx * 0.07;
-                ag.trail.length = 0;
-                const dest = pickAgentDestination(idx);
-                ag.tx = dest.x;
-                ag.ty = dest.y;
-                ag.targetCard = dest.card;
-            });
-        }
-        window.addEventListener('intro-finished', triggerSwarmBootSwirl);
-
-        function drawAgentCursorShape(ctx, x, y, color, glow, role, labelAlpha) {
-            ctx.save();
-            ctx.translate(x, y);
-
-            // Soft glow halo
-            ctx.shadowColor = glow;
-            ctx.shadowBlur = 10;
-
-            // Sleek dark-filled vector pointer polygon angled top-left
-            ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.lineTo(0, 14.5);
-            ctx.lineTo(3.8, 11.2);
-            ctx.lineTo(6.6, 16.5);
-            ctx.lineTo(8.9, 15.3);
-            ctx.lineTo(6.1, 10.1);
-            ctx.lineTo(10.8, 9.6);
-            ctx.closePath();
-
-            ctx.fillStyle = '#070c14';
-            ctx.fill();
-            ctx.lineWidth = 1.55;
-            ctx.strokeStyle = color;
-            ctx.lineJoin = 'round';
-            ctx.stroke();
-
-            ctx.shadowBlur = 0;
-
-            if (labelAlpha > 0.04) {
-                ctx.globalAlpha = labelAlpha;
-                ctx.font = '600 10px "Rajdhani", "Poppins", sans-serif';
-                const textW = Math.ceil(ctx.measureText(role).width);
-                const pillW = textW + 12;
-                const pillH = 16;
-                const px = 12;
-                const py = 12;
-
-                ctx.fillStyle = 'rgba(7, 13, 22, 0.86)';
-                ctx.strokeStyle = color;
-                ctx.lineWidth = 1;
-                ctx.beginPath();
-                if (typeof ctx.roundRect === 'function') {
-                    ctx.roundRect(px, py, pillW, pillH, 99);
-                } else {
-                    ctx.rect(px, py, pillW, pillH);
-                }
-                ctx.fill();
-                ctx.stroke();
-
-                ctx.fillStyle = '#eaf6ff';
-                ctx.textBaseline = 'middle';
-                ctx.fillText(role, px + 6, py + pillH * 0.5 + 0.5);
-            }
-            ctx.restore();
-        }
-
-        let swarmLastTs = performance.now();
-        let swarmRaf = 0;
-
-        function tickSwarm(now) {
-            swarmRaf = 0;
-            if (document.hidden) return;
-            swarmRaf = requestAnimationFrame(tickSwarm);
-
-            const dt = Math.min(0.05, Math.max(0.008, (now - swarmLastTs) * 0.001));
-            swarmLastTs = now;
-
-            if (document.documentElement.classList.contains('intro-active')) {
-                sCtx.clearRect(0, 0, swarmCanvas.width, swarmCanvas.height);
-                return;
-            }
-
-            sCtx.setTransform(swDpr, 0, 0, swDpr, 0, 0);
-            sCtx.clearRect(0, 0, swW, swH);
-
-            const tSec = now * 0.001;
-            const dt60 = dt * 60;
-
-            for (let i = 0; i < agents.length; i++) {
-                const ag = agents[i];
-
-                if (ag.state === 'swirl') {
-                    ag.stateTimer -= dt;
-                    ag.orbitAngle += dt * 4.2;
-                    const progress = Math.max(0, 1 - ag.stateTimer / 1.4);
-                    const radius = 54 + progress * Math.min(swW, swH) * 0.24;
-                    const desiredX = swW * 0.5 + Math.cos(ag.orbitAngle) * radius;
-                    const desiredY = swH * 0.45 + Math.sin(ag.orbitAngle) * radius;
-                    ag.vx = (desiredX - ag.x) * 0.18;
-                    ag.vy = (desiredY - ag.y) * 0.18;
-                    ag.x += ag.vx;
-                    ag.y += ag.vy;
-                    ag.labelAlpha += (0.85 - ag.labelAlpha) * 0.1;
-                    if (ag.stateTimer <= 0) {
-                        ag.state = 'glide';
-                    }
-                } else if (ag.state === 'glide') {
-                    const dx = ag.tx - ag.x;
-                    const dy = ag.ty - ag.y;
-                    const dist = Math.hypot(dx, dy);
-
-                    // Subtle organic wave drift + steering
-                    const driftX = Math.cos(tSec * 1.4 + ag.seed) * 0.28;
-                    const driftY = Math.sin(tSec * 1.7 + ag.seed) * 0.28;
-                    const accel = dist > 160 ? 0.036 : 0.048;
-                    ag.vx = (ag.vx + dx * accel * dt + driftX * dt60 * 0.12) * Math.pow(0.89, dt60);
-                    ag.vy = (ag.vy + dy * accel * dt + driftY * dt60 * 0.12) * Math.pow(0.89, dt60);
-
-                    // Repel gently away from the user's active pointer
-                    if (userPointer.active) {
-                        const ux = ag.x - userPointer.x;
-                        const uy = ag.y - userPointer.y;
-                        const uDist = Math.hypot(ux, uy);
-                        if (uDist > 1 && uDist < 120) {
-                            const push = ((120 - uDist) / 120) * 1.45 * dt60;
-                            ag.vx += (ux / uDist) * push;
-                            ag.vy += (uy / uDist) * push;
-                        }
-                    }
-
-                    ag.x += ag.vx * dt60;
-                    ag.y += ag.vy * dt60;
-                    ag.labelAlpha += (0.28 - ag.labelAlpha) * 0.08;
-
-                    if (dist < 15) {
-                        ag.state = 'dwell';
-                        ag.stateTimer = 0.7 + Math.random() * 0.85;
-                        if (ag.targetCard) {
-                            pulseBlueprintFocus(ag.targetCard, Math.round(ag.stateTimer * 1000) + 180);
-                        }
-                    }
-                } else {
-                    // Dwell / inspect card corner
-                    ag.stateTimer -= dt;
-                    ag.vx *= Math.pow(0.75, dt60);
-                    ag.vy *= Math.pow(0.75, dt60);
-                    ag.x += Math.sin(tSec * 2.5 + ag.seed) * 0.18;
-                    ag.y += Math.cos(tSec * 2.2 + ag.seed) * 0.18;
-                    ag.labelAlpha += (0.94 - ag.labelAlpha) * 0.14;
-
-                    if (userPointer.active) {
-                        const ux = ag.x - userPointer.x;
-                        const uy = ag.y - userPointer.y;
-                        const uDist = Math.hypot(ux, uy);
-                        if (uDist < 95) {
-                            ag.stateTimer = 0; // scatter immediately if user approaches
-                        }
-                    }
-
-                    if (ag.stateTimer <= 0) {
-                        const dest = pickAgentDestination(ag.idx);
-                        ag.tx = dest.x;
-                        ag.ty = dest.y;
-                        ag.targetCard = dest.card;
-                        ag.state = 'glide';
-                    }
-                }
-
-                ag.trail.push({ x: ag.x, y: ag.y });
-                if (ag.trail.length > 9) ag.trail.shift();
-
-                // Draw smooth tapered motion ribbon trail
-                if (ag.trail.length > 2) {
-                    for (let p = 1; p < ag.trail.length; p++) {
-                        const tFrac = p / ag.trail.length;
-                        sCtx.beginPath();
-                        sCtx.moveTo(ag.trail[p - 1].x, ag.trail[p - 1].y);
-                        sCtx.lineTo(ag.trail[p].x, ag.trail[p].y);
-                        sCtx.strokeStyle = ag.color;
-                        sCtx.globalAlpha = tFrac * 0.34;
-                        sCtx.lineWidth = tFrac * 2.1;
-                        sCtx.lineCap = 'round';
-                        sCtx.stroke();
-                    }
-                    sCtx.globalAlpha = 1;
-                }
-
-                drawAgentCursorShape(sCtx, ag.x, ag.y, ag.color, ag.glow, ag.role, ag.labelAlpha);
-            }
-        }
-
-        document.addEventListener('visibilitychange', () => {
-            if (!document.hidden && !swarmRaf) {
-                swarmLastTs = performance.now();
-                swarmRaf = requestAnimationFrame(tickSwarm);
-            }
-        });
-        swarmRaf = requestAnimationFrame(tickSwarm);
-    }
-
-    if (!finePointer || reducedMotion) return;
-
-    // 3. Spring-Physics Custom Cursor with Contextual Morphing
-    const cursorRoot = document.createElement('div');
-    cursorRoot.id = 'agentic-cursor';
-    cursorRoot.setAttribute('aria-hidden', 'true');
-    cursorRoot.innerHTML =
-        '<div class="agentic-cursor-ring"><span class="agentic-cursor-label"></span></div>' +
-        '<div class="agentic-cursor-dot"></div>';
-    document.body.appendChild(cursorRoot);
-
-    const ringEl = cursorRoot.querySelector('.agentic-cursor-ring');
-    const dotEl = cursorRoot.querySelector('.agentic-cursor-dot');
-    const labelEl = cursorRoot.querySelector('.agentic-cursor-label');
-
-    document.documentElement.classList.add('has-agentic-cursor');
-    diag.cursorEnabled = true;
-
-    const cState = {
-        tx: -200, ty: -200,
-        dx: -200, dy: -200,
-        rx: -200, ry: -200,
-        vx: 0, vy: 0,
-        visible: false,
-        pressed: false,
-        mode: 'default',
-        label: '',
-        raf: 0
-    };
-
-    const INTERACTIVE_SEL = 'a, button, [role="button"], .cube-face, .offer-letter-card, .github-repo-card, .leetcode-panel, .chip, .os-icon, .start-app, .carousel-3d-nav, .certificate-zoom, #bot-toggle';
-    const DRAG_SEL = '.cube-stage, #laptopStage, #carousel3d';
-    const NATIVE_SEL = 'input, textarea, select, iframe, [contenteditable="true"]';
-
-    function setCursorMode(mode, label) {
-        if (cState.mode === mode && cState.label === label) return;
-        cState.mode = mode;
-        cState.label = label;
-        diag.cursorState = mode;
-        cursorRoot.dataset.mode = mode;
-        labelEl.textContent = label || '';
-    }
-
-    function detectTargetMode(target) {
-        if (!(target instanceof Element)) return ['default', ''];
-        if (target.closest(NATIVE_SEL)) return ['native', ''];
-        const dragEl = target.closest(DRAG_SEL);
-        if (dragEl && !target.closest('a, button')) return ['drag', 'DRAG'];
-        const interactive = target.closest(INTERACTIVE_SEL);
-        if (interactive) {
-            if (interactive.matches('.offer-letter-link, .github-repo-card, a[target="_blank"]')) {
-                return ['action', 'OPEN ↗'];
-            }
-            if (interactive.matches('.certificate-zoom')) return ['action', 'ZOOM'];
-            if (interactive.matches('.cube-face')) return ['action', 'VIEW'];
-            return ['hover', ''];
-        }
-        return ['default', ''];
-    }
-
-    function scheduleCursorTick() {
-        if (!cState.raf) {
-            cState.lastNow = performance.now();
-            cState.raf = requestAnimationFrame(tickCursor);
-        }
-    }
-
-    function tickCursor(now) {
-        cState.raf = 0;
-        const dt = Math.min(0.05, Math.max(0.001, ((now || performance.now()) - (cState.lastNow || performance.now())) * 0.001));
-        cState.lastNow = now || performance.now();
-        const prevRx = cState.rx;
-        const prevRy = cState.ry;
-
-        const dotAlpha = 1 - Math.exp(-dt * 40);
-        const ringAlpha = 1 - Math.exp(-dt * 16);
-        cState.dx += (cState.tx - cState.dx) * dotAlpha;
-        cState.dy += (cState.ty - cState.dy) * dotAlpha;
-        cState.rx += (cState.tx - cState.rx) * ringAlpha;
-        cState.ry += (cState.ty - cState.ry) * ringAlpha;
-
-        const vx = cState.rx - prevRx;
-        const vy = cState.ry - prevRy;
-        const speed = Math.hypot(vx, vy);
-        const angle = speed > 0.25 ? Math.atan2(vy, vx) * (180 / Math.PI) : 0;
-        const stretch = cState.mode === 'default' ? Math.min(0.24, speed * 0.012) : 0;
-        const sx = 1 + stretch;
-        const sy = 1 - stretch * 0.55;
-
-        dotEl.style.transform = `translate3d(${cState.dx.toFixed(2)}px, ${cState.dy.toFixed(2)}px, 0) translate(-50%, -50%)`;
-        ringEl.style.transform =
-            `translate3d(${cState.rx.toFixed(2)}px, ${cState.ry.toFixed(2)}px, 0) translate(-50%, -50%) rotate(${angle.toFixed(1)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
-
-        const settled =
-            Math.abs(cState.tx - cState.dx) < 0.05 &&
-            Math.abs(cState.ty - cState.dy) < 0.05 &&
-            Math.abs(cState.tx - cState.rx) < 0.08 &&
-            Math.abs(cState.ty - cState.ry) < 0.08;
-
-        if (!settled && cState.visible) {
-            cState.raf = requestAnimationFrame(tickCursor);
-        }
-    }
-
-    // Hero intro gentle parallax
-    const cubeIntro = document.querySelector('.cube-intro');
-
-    window.addEventListener('pointermove', e => {
-        if (e.pointerType === 'touch') {
-            document.documentElement.classList.remove('has-agentic-cursor');
-            cursorRoot.classList.remove('is-visible');
-            diag.cursorEnabled = false;
-            return;
-        }
-        cState.tx = e.clientX;
-        cState.ty = e.clientY;
-        if (!cState.visible) {
-            cState.dx = cState.rx = e.clientX;
-            cState.dy = cState.ry = e.clientY;
-            cState.visible = true;
-            cursorRoot.classList.add('is-visible');
-        }
-        const [mode, label] = detectTargetMode(e.target);
-        setCursorMode(mode, label);
-        scheduleCursorTick();
-
-        if (cubeIntro && window.scrollY < window.innerHeight * 0.85) {
-            const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * -10;
-            const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * -8;
-            cubeIntro.style.setProperty('--hero-px', nx.toFixed(2) + 'px');
-            cubeIntro.style.setProperty('--hero-py', ny.toFixed(2) + 'px');
-        }
-    }, { passive: true });
-
-    document.addEventListener('pointerleave', () => {
-        cState.visible = false;
-        cursorRoot.classList.remove('is-visible');
-    });
-
-    window.addEventListener('pointerdown', e => {
-        if (e.pointerType === 'touch') return;
-        cState.pressed = true;
-        cursorRoot.classList.add('is-pressed');
-    }, { passive: true });
-
-    window.addEventListener('pointerup', () => {
-        cState.pressed = false;
-        cursorRoot.classList.remove('is-pressed');
-    }, { passive: true });
-
-    // 4. Cursor-Tracked Spotlight Cards (non-invasive overlay span avoids clobbering ::before/::after)
-    const SPOTLIGHT_SEL = '.resume-card, .internship-card, .offer-letter-card, .college, .school, .leetcode-panel, .github-panel, .github-metric-tile, .resume-stat, .about-card';
-    function attachSpotlight(el) {
-        if (!el || el.classList.contains('agentic-spotlight')) return;
-        el.classList.add('agentic-spotlight');
-        if (!el.querySelector(':scope > .agentic-spot-glow')) {
-            const glow = document.createElement('span');
-            glow.className = 'agentic-spot-glow';
-            glow.setAttribute('aria-hidden', 'true');
-            el.insertBefore(glow, el.firstChild);
-        }
-        diag.spotlightCards++;
-    }
-    document.querySelectorAll(SPOTLIGHT_SEL).forEach(attachSpotlight);
-
-    document.addEventListener('pointermove', e => {
-        const card = e.target instanceof Element ? e.target.closest('.agentic-spotlight, .github-repo-card') : null;
-        if (!card) return;
-        if (card.classList.contains('github-repo-card') && !card.classList.contains('agentic-spotlight')) {
-            attachSpotlight(card);
-        }
-        const rect = card.getBoundingClientRect();
-        card.style.setProperty('--spot-x', (e.clientX - rect.left).toFixed(1) + 'px');
-        card.style.setProperty('--spot-y', (e.clientY - rect.top).toFixed(1) + 'px');
-        card.style.setProperty('--spot-on', '1');
-    }, { passive: true });
-
-    document.addEventListener('pointerout', e => {
-        const card = e.target instanceof Element ? e.target.closest('.agentic-spotlight, .github-repo-card') : null;
-        if (card && (!e.relatedTarget || !card.contains(e.relatedTarget))) {
-            card.style.setProperty('--spot-on', '0');
-        }
-    }, { passive: true });
-
-    // 5. Magnetic Pull on Primary CTAs & Social Links
-    const MAGNETIC_SEL = '.resume-btn, .offer-letter-link, .github-btn, .leetcode-btn, .hackathon-github, .skills-btn, .carousel-3d-nav, .socialmedia a';
-    document.querySelectorAll(MAGNETIC_SEL).forEach(el => {
-        el.classList.add('agentic-magnetic');
-        diag.magneticTargets++;
-        el.addEventListener('pointermove', e => {
-            const rect = el.getBoundingClientRect();
-            const dx = (e.clientX - (rect.left + rect.width / 2)) / Math.max(1, rect.width * 0.5);
-            const dy = (e.clientY - (rect.top + rect.height / 2)) / Math.max(1, rect.height * 0.5);
-            el.style.setProperty('--mag-x', (dx * 6).toFixed(2) + 'px');
-            el.style.setProperty('--mag-y', (dy * 5).toFixed(2) + 'px');
-        }, { passive: true });
-        el.addEventListener('pointerleave', () => {
-            el.style.setProperty('--mag-x', '0px');
-            el.style.setProperty('--mag-y', '0px');
-        });
-    });
-
-    // 6. Subtle 3D Micro-Tilt on Showcase Cards
-    const TILT_SEL = '.offer-letter-card, .internship-card, .college, .school, .resume-stat';
-    document.querySelectorAll(TILT_SEL).forEach(el => {
-        el.classList.add('agentic-tilt');
-        diag.tiltCards++;
-        el.addEventListener('pointermove', e => {
-            const rect = el.getBoundingClientRect();
-            const nx = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
-            const ny = (e.clientY - rect.top) / Math.max(1, rect.height) - 0.5;
-            el.style.setProperty('--tilt-rx', (-ny * 4.2).toFixed(2) + 'deg');
-            el.style.setProperty('--tilt-ry', (nx * 4.6).toFixed(2) + 'deg');
-        }, { passive: true });
-        el.addEventListener('pointerleave', () => {
-            el.style.setProperty('--tilt-rx', '0deg');
-            el.style.setProperty('--tilt-ry', '0deg');
-        });
-    });
 })();

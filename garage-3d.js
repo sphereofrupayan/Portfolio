@@ -818,6 +818,44 @@ import {
         return new THREE.BufferAttribute(temp.slice(0, ptr), 1);
     }
 
+    const PREWARM_TEX_KEYS = [
+        'map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap',
+        'aoMap', 'alphaMap', 'clearcoatNormalMap', 'specularColorMap', 'sheenColorMap'
+    ];
+
+    async function prewarmModelGPU(root) {
+        if (!root) return;
+        const seenTex = new Set();
+        root.traverse(node => {
+            if (!node.isMesh || !node.material) return;
+            const mats = Array.isArray(node.material) ? node.material : [node.material];
+            for (let i = 0; i < mats.length; i++) {
+                const m = mats[i];
+                if (!m) continue;
+                for (let k = 0; k < PREWARM_TEX_KEYS.length; k++) {
+                    const t = m[PREWARM_TEX_KEYS[k]];
+                    if (t && t.isTexture) seenTex.add(t);
+                }
+            }
+        });
+        let uploaded = 0;
+        for (const tex of seenTex) {
+            try {
+                renderer.initTexture(tex);
+            } catch (e) {}
+            if (++uploaded % 3 === 0) {
+                await new Promise(r => setTimeout(r, 0));
+            }
+        }
+        try {
+            if (renderer.compileAsync) {
+                await renderer.compileAsync(root, camera, scene);
+            } else {
+                renderer.compile(root, camera, scene);
+            }
+        } catch (e) {}
+    }
+
     function setBayLod(bayIndex, useNear) {
         const decor = bayDecor[bayIndex];
         const target = useNear ? 1 : 0;
@@ -948,8 +986,8 @@ import {
                             child.material = upgradeMat(child.material);
                         }
 
-                        // Yield between heavy LOD meshes while the intro video is playing so frames never drop
-                        if (denseMesh && isIntroActive()) {
+                        // Yield between heavy LOD meshes so main thread frames stay responsive
+                        if (denseMesh) {
                             await new Promise(r => setTimeout(r, 0));
                         }
                     }
@@ -976,6 +1014,9 @@ import {
                         node.matrixAutoUpdate = false;
                     });
 
+                    // Upload textures and compile shaders ahead of time so scrolling into view never hitches
+                    await prewarmModelGPU(model);
+
                     entry.loaded = true;
                     entry.triangles = Math.round(tris);
                     entry.paintHex = '#' + extractedColor.getHexString();
@@ -996,8 +1037,9 @@ import {
         return new Promise(resolve => {
             loader.load(
                 'cars/desk_set.glb',
-                gltf => {
+                async gltf => {
                     applyDeskModel(gltf);
+                    await prewarmModelGPU(deskState.group || gltf.scene);
                     resolve();
                 },
                 undefined,
@@ -1033,11 +1075,15 @@ import {
         for (let idx = 0; idx < CAR_BAYS.length; idx++) {
             await loadCarIntoBay(idx);
             if (idx < CAR_BAYS.length - 1) {
-                await new Promise(r => setTimeout(r, isIntroActive() ? 140 : 40));
+                await new Promise(r => setTimeout(r, isIntroActive() ? 140 : 16));
             }
         }
         try {
-            renderer.compile(scene, camera);
+            if (renderer.compileAsync) {
+                await renderer.compileAsync(scene, camera);
+            } else {
+                renderer.compile(scene, camera);
+            }
         } catch (e) {}
         renderer.shadowMap.needsUpdate = true;
         status.ready = true;

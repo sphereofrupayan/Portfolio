@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rupayan Chattaraj</title>
     <link rel="stylesheet" href="styles.css">
+    <link rel="preload" as="image" href="logos/wavify.png">
+    <link rel="preload" as="image" href="logos/R.png">
+    <link rel="preload" as="image" href="logos/exe.png">
+    <link rel="preload" as="image" href="logos/exe1.png">
     <script type="importmap">
     {
         "imports": {
@@ -21,55 +25,97 @@
     <span class="bot-toggle-pulse"></span>
 </button>
 
-    <div id="bot-window">
+    <div id="ayx-window" class="ayx" role="dialog" aria-modal="false" aria-label="AyronAI assistant" aria-hidden="true">
 
-        <div class="bot-header">
-            <div class="bot-header-left">
-                <div class="bot-header-text">
-                    <span class="bot-name">AyronAI</span>
-                    <span class="bot-version"><i class="status-dot"></i>v2.0 · Online</span>
+        <div class="ayx-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="ayx-spot" aria-hidden="true"></div>
+
+        <header class="ayx-head">
+            <div class="ayx-brand">
+                <span class="ayx-logo" aria-hidden="true"><span class="ayx-logo-core"></span></span>
+                <span class="ayx-brand-text">
+                    <strong class="ayx-name">AyronAI</strong>
+                    <span class="ayx-status"><i class="ayx-dot"></i>Online</span>
+                </span>
+            </div>
+            <div class="ayx-head-actions">
+                <button type="button" id="ayx-reset" class="ayx-icon-btn" aria-label="Start a new question" title="New question">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M4 4v6h6M20 20v-6h-6M5.6 15A8 8 0 0 0 20 14M18.4 9A8 8 0 0 0 4 10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <button type="button" id="ayx-close" class="ayx-icon-btn" aria-label="Close assistant" title="Close">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+            </div>
+        </header>
+
+        <main id="ayx-stage" class="ayx-stage" aria-live="polite">
+
+            <section class="ayx-view ayx-welcome is-active" data-view="welcome">
+                <span class="ayx-eyebrow"><i></i>AI concierge</span>
+                <h2 class="ayx-hero-title"><span class="w" style="--i:0">Ask</span> <span class="w" style="--i:1">me</span> <span class="w ayx-grad" style="--i:2">anything</span> <span class="w" style="--i:3">about</span> <span class="w" style="--i:4">Rupayan’s</span> <span class="w" style="--i:5">work.</span></h2>
+                <p class="ayx-hero-sub">One question at a time. Sharp, focused answers.</p>
+                <div class="ayx-suggestions" role="list" aria-label="Suggested questions">
+                    <button type="button" class="ayx-sug" role="listitem" style="--i:0" data-q="What projects have you built?"><span class="ayx-sug-ix">01</span><span class="ayx-sug-text">What projects have you built?</span><span class="ayx-sug-arrow" aria-hidden="true">↗</span></button>
+                    <button type="button" class="ayx-sug" role="listitem" style="--i:1" data-q="Tell me about your skills"><span class="ayx-sug-ix">02</span><span class="ayx-sug-text">Tell me about your skills</span><span class="ayx-sug-arrow" aria-hidden="true">↗</span></button>
+                    <button type="button" class="ayx-sug" role="listitem" style="--i:2" data-q="What was your hackathon role?"><span class="ayx-sug-ix">03</span><span class="ayx-sug-text">What was your hackathon role?</span><span class="ayx-sug-arrow" aria-hidden="true">↗</span></button>
+                    <button type="button" class="ayx-sug" role="listitem" style="--i:3" data-q="How can I contact you?"><span class="ayx-sug-ix">04</span><span class="ayx-sug-text">How can I contact you?</span><span class="ayx-sug-arrow" aria-hidden="true">↗</span></button>
                 </div>
+            </section>
+
+            <section class="ayx-view ayx-qa" data-view="qa" hidden>
+                <div class="ayx-hero-q" id="ayx-hero-q" hidden aria-hidden="true">
+                    <span class="ayx-hero-glow"></span>
+                    <p id="ayx-hero-text"></p>
+                </div>
+
+                <button type="button" class="ayx-question is-pending" id="ayx-question" aria-label="Edit your question">
+                    <span class="ayx-q-label">You asked</span>
+                    <span class="ayx-q-edit" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none"><path d="M4 20l4.5-1 10-10a2 2 0 0 0-3-3l-10 10L4 20z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                    </span>
+                    <span class="ayx-q-text" id="ayx-q-text"></span>
+                </button>
+
+                <div class="ayx-thinking" id="ayx-thinking" hidden aria-hidden="true">
+                    <div class="ayx-think-row">
+                        <span class="ayx-orbit"><i></i><i></i><i></i></span>
+                        <span class="ayx-think-text" id="ayx-think-text">Reading the portfolio…</span>
+                    </div>
+                    <div class="ayx-skel"><i></i><i></i><i></i></div>
+                </div>
+
+                <article class="ayx-answer" id="ayx-answer" hidden>
+                    <header class="ayx-answer-head"><span class="ayx-spark"></span><span>AyronAI</span></header>
+                    <div class="ayx-answer-body" id="ayx-answer-body"></div>
+                    <footer class="ayx-answer-actions">
+                        <button type="button" id="ayx-copy" class="ayx-chip-btn">Copy</button>
+                        <button type="button" id="ayx-new" class="ayx-chip-btn ayx-chip-primary">Ask something else</button>
+                    </footer>
+                </article>
+            </section>
+
+        </main>
+
+        <footer class="ayx-composer">
+            <div class="ayx-input-wrap">
+                <textarea id="ayx-input" rows="1" maxlength="500" placeholder="Ask one question…" aria-label="Your question"></textarea>
+                <button type="button" id="ayx-send" aria-label="Send question" disabled>
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
             </div>
-            <div class="bot-header-actions">
-                <button id="bot-minimize" aria-label="Minimize chat">−</button>
-                <button id="bot-close" aria-label="Close chat">✕</button>
+            <div class="ayx-meta">
+                <label class="ayx-model">
+                    <span>Model</span>
+                    <select id="ayx-model" aria-label="AI model">
+                        <option value="llama-3.3-70b-versatile">Llama 3.3 70B</option>
+                        <option value="llama-3.1-8b-instant">Llama 3.1 8B</option>
+                        <option value="deepseek-r1-distill-llama-70b">DeepSeek</option>
+                    </select>
+                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </label>
+                <span class="ayx-hint"><kbd>Enter</kbd> to ask</span>
             </div>
-        </div>
-
-        <div class="bot-model-row">
-            <span class="model-label">Model</span>
-            <select id="ai-model">
-                <option value="llama-3.3-70b-versatile">Llama 3.3 70B</option>
-                <option value="llama-3.1-8b-instant">Llama 3.1 8B</option>
-                <option value="deepseek-r1-distill-llama-70b">DeepSeek</option>
-            </select>
-        </div>
-
-        <div id="chat-box">
-    <div class="msg bot">
-        <span class="msg-avatar">AI</span>
-        <div class="msg-bubble msg-intro">
-            <span class="msg-pill">AI concierge</span>
-            <p><span class="msg-name">Hey, I’m AyronAI.</span> Ask me anything about Rupayan’s projects, skills, or experience.</p>
-        </div>
-    </div>
-    <div class="bot-suggestions" aria-label="Suggested questions">
-        <span class="suggestions-label">TRY ASKING</span>
-        <button type="button" class="suggestion-chip">What projects have you built?</button>
-        <button type="button" class="suggestion-chip">Tell me about your skills</button>
-        <button type="button" class="suggestion-chip">What was your hackathon role?</button>
-        <button type="button" class="suggestion-chip">How can I contact you?</button>
-    </div>
-</div>
-
-<div class="bot-input-row">
-            <textarea id="user-input" placeholder="Ask anything..." rows="1"></textarea>
-            <button id="send-btn" aria-label="Send message">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-                    <path d="M3 11L21 3L13 21L11 13L3 11Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>
-                </svg>
-            </button>
-        </div>
+        </footer>
 
     </div>
 
@@ -1172,7 +1218,7 @@
 
                 <div class="carousel-3d-card" data-index="0">
                     <div class="kinetic-visual-wrapper">
-                        <img src="logos/wavify.png" alt="Wavify Logo" class="kinetic-logo">
+                        <img src="logos/wavify.png" alt="Wavify Logo" class="kinetic-logo" decoding="async">
                         <div class="hologram-glow"></div>
                     </div>
                     <div class="kinetic-info">
@@ -1190,7 +1236,7 @@
 
                 <div class="carousel-3d-card" data-index="1">
                     <div class="kinetic-visual-wrapper">
-                        <img src="logos/R.png" alt="Virtual Assistant Logo" class="kinetic-logo-va">
+                        <img src="logos/R.png" alt="Virtual Assistant Logo" class="kinetic-logo-va" decoding="async">
                         <div class="hologram-glow"></div>
                     </div>
                     <div class="kinetic-info">
@@ -1208,7 +1254,7 @@
 
                 <div class="carousel-3d-card" data-index="2">
                     <div class="kinetic-visual-wrapper">
-                        <img src="logos/exe.png" alt="Eye Controlled Mouse Logo" class="kinetic-logo">
+                        <img src="logos/exe.png" alt="Eye Controlled Mouse Logo" class="kinetic-logo" decoding="async">
                         <div class="hologram-glow"></div>
                     </div>
                     <div class="kinetic-info">
@@ -1226,7 +1272,7 @@
 
                 <div class="carousel-3d-card" data-index="3">
                     <div class="kinetic-visual-wrapper">
-                        <img src="logos/exe1.png" alt="Hand Gesture Control Logo" class="kinetic-logo">
+                        <img src="logos/exe1.png" alt="Hand Gesture Control Logo" class="kinetic-logo" decoding="async">
                         <div class="hologram-glow"></div>
                     </div>
                     <div class="kinetic-info">
@@ -1278,7 +1324,7 @@
                     <a href="https://ayronai.vercel.app/" target="_blank" rel="noopener noreferrer" data-project-link="1"><small>02 / 05</small><strong>Open AyronAI</strong><span>↗</span></a>
                     <a href="https://drive.google.com/file/d/1oF2B1ap2t7eguH_3mSvMo_0H1tpLOkJ0/view?usp=sharing" target="_blank" rel="noopener noreferrer" data-project-link="2"><small>03 / 05</small><strong>Download Eye Pointer</strong><span>↓</span></a>
                     <a href="https://drive.google.com/file/d/1hDJE7NqAKrK4h5K5YsDQqcEi_V-6ryej/view?usp=sharing" target="_blank" rel="noopener noreferrer" data-project-link="3"><small>04 / 05</small><strong>Download Hand Gesture Control</strong><span>↓</span></a>
-                    <a href="https://synctune-7vx0.onrender.com/" target="_blank" rel="noopener noreferrer" data-project-link="4"><small>05 / 05</small><strong>Open SecureSphere</strong><span>↗</span></a>
+                    <a href="https://securesphere-mvaf.onrender.com/download" target="_blank" rel="noopener noreferrer" data-project-link="4"><small>05 / 05</small><strong>Open SecureSphere</strong><span>↗</span></a>
                 </div>
             </div>
             <div class="carousel-3d-dots" id="carousel3dDots"></div>
@@ -1340,10 +1386,7 @@
             <div class="offer-letter-content">
                 <span class="offer-letter-type">Startup Internship</span>
                 <h3>Java Developer Intern</h3>
-                <a href="https://www.innobyteservices.com/" target="_blank" rel="noopener noreferrer" class="offer-company-link">InnoByte Services <span>↗</span></a><br>
-                <a href="innobyte.pdf" target="_blank" rel="noopener noreferrer" class="offer-letter-link">
-                    View Offer Letter <span>↗</span>
-                </a>
+                <a href="https://www.innobyteservices.com/" target="_blank" rel="noopener noreferrer" class="offer-company-link">InnoByte Services <span>↗</span></a>
             </div>
         </article>
 
@@ -1354,9 +1397,6 @@
                 <span class="offer-letter-type">Startup Internship</span>
                 <h3>Social Media Intern</h3>
                 <p>keyNcoders</p>
-                <a href="keyncoders.PDF" target="_blank" rel="noopener noreferrer" class="offer-letter-link">
-                    View Offer Letter <span>↗</span>
-                </a>
             </div>
         </article>
     </div>
@@ -1463,53 +1503,6 @@
             <path d="M37 86h26l37 94H0z" fill="url(#pendant-beam)"/>
             <ellipse cx="50" cy="86" rx="13" ry="9" fill="url(#pendant-bulb)" filter="url(#pendant-glow)"/>
             <ellipse cx="50" cy="86" rx="6" ry="2.7" fill="#fff0c1"/>
-        </svg>
-        <svg class="scene-character" id="deskCharacter" viewBox="0 0 220 300">
-            <defs>
-                <linearGradient id="character-shirt" x1="0" x2="1" y1="0" y2="1">
-                    <stop offset="0" stop-color="#597d78"/>
-                    <stop offset="1" stop-color="#304d4b"/>
-                </linearGradient>
-                <linearGradient id="character-face" x1="0" x2="1" y1="0" y2="1">
-                    <stop offset="0" stop-color="#f2c8a9"/>
-                    <stop offset="1" stop-color="#d89f7d"/>
-                </linearGradient>
-                <linearGradient id="developer-laptop-lid" x1="0" x2="1" y1="0" y2="1">
-                    <stop offset="0" stop-color="#344342"/>
-                    <stop offset=".55" stop-color="#283635"/>
-                    <stop offset="1" stop-color="#1d2929"/>
-                </linearGradient>
-            </defs>
-            <ellipse cx="111" cy="286" rx="84" ry="10" fill="#080b0c" opacity=".34"/>
-            <path d="M27 280v-34c0-24 16-41 37-41h10v75zm166 0v-34c0-24-16-41-37-41h-10v75z" fill="#3c4b4a" opacity=".86"/>
-            <path d="M27 278c3-66 30-102 83-102s80 36 83 102H27Z" fill="url(#character-shirt)"/>
-            <path d="M92 159h39v35c-9 13-29 13-39 0z" fill="#dba986"/>
-            <path d="M64 89c0-45 19-68 49-68s49 23 49 68v40c0 34-21 56-49 56s-49-22-49-56z" fill="url(#character-face)"/>
-            <path d="M61 100c-9-30-8-61 8-81C81 4 103 0 123 5c25 6 42 26 43 53l-5 37c-8-8-13-19-15-31-12 9-27 14-43 15-10 1-20-1-28-5-3 10-7 19-14 26z" fill="#263537"/>
-            <path d="M72 40c8-17 24-25 43-26m-27 35c10-8 21-12 35-13m8-17c11 5 18 13 22 24" fill="none" stroke="#40504b" stroke-linecap="round" stroke-width="3" opacity=".75"/>
-            <path d="M65 98c-13-8-19 2-14 17 3 9 9 14 16 13M159 98c13-8 19 2 14 17-3 9-9 14-16 13" fill="#dfa986"/>
-            <path d="M77 103c8-7 18-8 27-2m16 0c9-6 19-5 27 2" fill="none" stroke="#493a35" stroke-linecap="round" stroke-width="4"/>
-            <ellipse cx="91" cy="117" rx="11" ry="8" fill="#fffaf4"/>
-            <ellipse cx="134" cy="117" rx="11" ry="8" fill="#fffaf4"/>
-            <circle class="character-pupil" cx="93" cy="117" r="4.3" fill="#263b42"/>
-            <circle class="character-pupil" cx="136" cy="117" r="4.3" fill="#263b42"/>
-            <circle cx="94.5" cy="115.5" r="1.2" fill="#fff"/>
-            <circle cx="137.5" cy="115.5" r="1.2" fill="#fff"/>
-            <path d="M111 119c-2 9-5 16-2 18 2 2 5 2 8 0" fill="none" stroke="#bd8068" stroke-linecap="round" stroke-width="2"/>
-            <path d="M98 150c8 7 20 7 28 0" fill="none" stroke="#9e5e58" stroke-linecap="round" stroke-width="2.5"/>
-            <path d="M76 183c12 10 22 15 34 15s24-5 35-15l21 17-13 22H69l-13-22z" fill="#78928a"/>
-            <path d="M88 188h45l17 30H71z" fill="url(#character-shirt)"/>
-            <path d="M108 195h7l8 24h-23z" fill="#c6a879" opacity=".9"/>
-            <path d="M63 197c-12 10-19 24-26 42l19 11 28-31zm94 0c12 10 19 24 26 42l-19 11-28-31z" fill="#597d78"/>
-            <path d="M55 237c-2 6 0 12 5 16l12 2 11-10-8-10zm110 0c2 6 0 12-5 16l-12 2-11-10 8-10z" fill="#dfa986"/>
-            <path d="M53 187q0-7 8-7h98q8 0 8 7v66H53z" fill="#202a2b" stroke="#a9b5aa" stroke-width="2"/>
-            <path d="M59 187q0-2 3-2h96q3 0 3 2v58H59z" fill="url(#developer-laptop-lid)"/>
-            <path d="M68 193h84v47H68z" fill="none" stroke="#d6dfd3" stroke-opacity=".12"/>
-            <path d="M104 215a7 7 0 1 0 14 0 7 7 0 1 0-14 0" fill="none" stroke="#a9c5ad" stroke-width="1.5" opacity=".75"/>
-            <path d="M107 215h8m-4-4v8" stroke="#a9c5ad" stroke-linecap="round" stroke-width="1" opacity=".55"/>
-            <path d="M45 253h130l13 13q1 3-4 3H36q-5 0-4-3z" fill="#b9c3bd" stroke="#e0e5df" stroke-width="1.5"/>
-            <path d="M51 255h118l9 9H43z" fill="#a6b0aa"/>
-            <path d="M62 257h6m4 0h6m4 0h6m4 0h6m4 0h6m4 0h6m4 0h6m4 0h6m4 0h6m4 0h6m4 0h6m-101 3h7m4 0h7m4 0h7m4 0h7m4 0h7m4 0h7m4 0h7m4 0h7m4 0h7m4 0h7" fill="none" stroke="#66736e" stroke-linecap="round" stroke-width="1"/>
         </svg>
         <span class="scene-label">Design · build · learn</span>
     </div>
