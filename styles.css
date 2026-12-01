@@ -2541,13 +2541,33 @@ nav ul li.nav-links a:hover,
     transition: transform 0.4s cubic-bezier(0.22,1,0.36,1), box-shadow 0.4s ease, border-color 0.4s ease;
 }
 
-#internship-canvas {
+.internship-bg-word {
     position: absolute;
     inset: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 1;                                      
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1;
     pointer-events: none;
+    user-select: none;
+    overflow: hidden;
+    padding: 0 2vw;
+}
+
+.internship-bg-word span {
+    font-family: 'Orbitron', sans-serif;
+    font-weight: 800;
+    font-size: clamp(3.2rem, 11.8vw, 11.2rem);
+    letter-spacing: 0.03em;
+    line-height: 1;
+    white-space: nowrap;
+    text-transform: uppercase;
+    background: linear-gradient(180deg, rgba(232, 250, 255, 0.92) 0%, rgba(126, 232, 245, 0.72) 52%, rgba(29, 169, 192, 0.28) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 0 28px rgba(29, 169, 192, 0.22));
 }
 
 .internship-card:hover {
@@ -5267,21 +5287,20 @@ nav ul li.nav-links a:hover,
 }
 .carousel-3d-scroll {
     position: relative;
-    height: 300vh;
+    height: auto;
     --carousel-radius: clamp(270px, 30vw, 350px);
 }
 
 .carousel-3d-wrapper {
-    position: sticky;
-    top: 0;
-    height: 100vh;
+    position: relative;
+    min-height: min(100vh, 840px);
+    padding: 48px 0 36px;
     max-width: 1200px;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    /* The scroll artwork is deliberately allowed to travel outside its frame. */
     overflow: visible;
     perspective: 2300px;
     isolation: isolate;
@@ -5726,10 +5745,13 @@ nav ul li.nav-links a:hover,
 
 .carousel-3d-stage,
 .project-links,
-.carousel-3d-nav,
 .carousel-3d-dots {
     position: relative;
     z-index: 2;
+}
+.carousel-3d-nav {
+    position: absolute;
+    z-index: 20;
 }
 
 @media (max-width: 700px) {
@@ -5751,9 +5773,9 @@ nav ul li.nav-links a:hover,
 @media (max-width: 700px) {
     .kinetic-projects-container { padding: 0 12px; }
     .kinetic-projects-container { overflow: visible; }
-    .carousel-3d-scroll { height: 220vh; }
+    .carousel-3d-scroll { height: auto; }
     .carousel-3d-scroll { --carousel-radius: min(72vw, 290px); }
-    .carousel-3d-wrapper { width: 100%; }
+    .carousel-3d-wrapper { width: 100%; min-height: auto; padding: 18px 0 28px; }
     .carousel-3d-wrapper {
         justify-content: flex-start;
         padding-top: 18px;
@@ -6020,6 +6042,19 @@ nav ul li.nav-links a:hover,
     object-fit: contain;
     pointer-events: none;
     user-select: none;
+}
+
+.socialmedia a img.youtube-logo {
+    width: 34px;
+    height: 34px;
+    filter: none;
+    opacity: 0.95;
+    transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.socialmedia a:hover img.youtube-logo {
+    opacity: 1;
+    filter: drop-shadow(0 0 10px rgba(255, 0, 0, 0.5));
 }
 
 .socialmedia a:hover {
@@ -7277,7 +7312,7 @@ nav ul li.nav-links a:hover,
    Minecraft cue, while the materials and motion feel like a premium folio. */
 .certificate-scroll-stage {
     position: relative;
-    height: 190vh;
+    height: auto;
     margin-top: clamp(8px, 2vw, 24px);
 }
 
@@ -7287,8 +7322,8 @@ nav ul li.nav-links a:hover,
     --book-leather: #6a3825;
     --book-gold: #d9ae54;
     --book-paper: #f4e8bf;
-    position: sticky;
-    top: clamp(22px, 8vh, 76px);
+    position: relative;
+    top: auto;
     width: min(1120px, 100%);
     min-height: min(640px, calc(100svh - clamp(44px, 14vh, 132px)));
     margin: 0 auto;
@@ -7435,12 +7470,12 @@ nav ul li.nav-links a:hover,
 .certificate-scroll-stage .certificate-details { background: linear-gradient(90deg, rgba(190,153,75,.2), transparent 7%), repeating-linear-gradient(0deg, rgba(137,100,39,.035) 0 1px, transparent 1px 5px), var(--book-paper); }
 .certificate-scroll-stage .certificate-visual img { border-color: #351c15; box-shadow: 6px 6px 0 #c9ad63, 13px 13px 0 rgba(73,42,33,.26); }
 .certificate-scroll-stage .certificate-booklet-controls { min-height: 59px; border: 2px solid #2c170f; border-top: 0; border-radius: 0 0 2px 2px; background: linear-gradient(90deg, #5d321f 0 47%, #311811 47% 53%, #5d321f 53%); }
-.certificate-scroll-stage .certificate-booklet-controls::before { content: 'Use arrows to browse  /  Scroll to close'; transform: translate(-50%, -14px) translateZ(22px); }
+.certificate-scroll-stage .certificate-booklet-controls::before { content: 'Use arrows to browse'; transform: translate(-50%, -14px) translateZ(22px); }
 
 @keyframes cover-scroll-prompt { 50% { transform: translateY(5px); opacity: .58; } }
 
 @media (max-width: 760px) {
-    .certificate-scroll-stage { height: 160vh; }
+    .certificate-scroll-stage { height: auto; }
     .certificate-scroll-stage .certificate-booklet { top: 42px; min-height: 0; }
     .certificate-scroll-stage .certificate-booklet.is-closed { transform: rotateX(5deg) rotateY(-6deg) scaleX(.82); }
     .certificate-cover { min-height: 470px; }

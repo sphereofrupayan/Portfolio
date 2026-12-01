@@ -49,9 +49,9 @@ import {
     // Quality tiers (the governor steps down when the frame time stays high; never steps back up to avoid flicker)
     const dpr = window.devicePixelRatio || 1;
     const TIERS = [
-        { name: 'low', pr: Math.min(dpr, 0.85), ao: false, bloom: false, reflect: 0.38 },
-        { name: 'medium', pr: Math.min(dpr, 1.0), ao: false, bloom: true, reflect: 0.54 },
-        { name: 'high', pr: Math.min(dpr, 1.5), ao: true, bloom: true, reflect: 0.72 }
+        { name: 'low', pr: Math.min(dpr, 0.85), ao: false, bloom: false, reflect: 0.34 },
+        { name: 'medium', pr: Math.min(dpr, 1.0), ao: false, bloom: true, reflect: 0.46 },
+        { name: 'high', pr: Math.min(dpr, 1.5), ao: true, bloom: true, reflect: 0.58 }
     ];
     let tierIndex = isCoarsePointer ? 1 : 2;
     if (forcedQuality) {
@@ -78,9 +78,9 @@ import {
     }
 
     const scene = new THREE.Scene();
-    const initialBg = new THREE.Color(0x05070a);
+    const initialBg = new THREE.Color(0x050814);
     scene.background = initialBg.clone();
-    scene.fog = new THREE.FogExp2(0x05070a, 0.015);
+    scene.fog = new THREE.FogExp2(0x050814, 0.015);
 
     // Studio image-based lighting: long LED strips + softboxes (gives car paint & chrome long clean highlights)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -139,11 +139,16 @@ import {
     deskTop.target.position.copy(SPOT_ANCHORS.target);
     scene.add(deskTop, deskTop.target);
 
-    // Cool-blue rim light carves the desk silhouette out of the dark
-    const deskRim = new THREE.SpotLight(0x6fb0ff, 165, 20, 0.5, 1.0, 2);
+    // Asphalt Legends dual-neon rim lights carve the centered gaming desk out of the dark
+    const deskRim = new THREE.SpotLight(0x00e5ff, 185, 20, 0.52, 1.0, 2);
     deskRim.position.copy(SPOT_ANCHORS.rim);
     deskRim.target.position.set(0, 0.7, 0);
     scene.add(deskRim, deskRim.target);
+
+    const deskMagentaRim = new THREE.SpotLight(0xff1f8e, 155, 20, 0.54, 1.0, 2);
+    deskMagentaRim.position.set(-SPOT_ANCHORS.rim.x, 3.2, -SPOT_ANCHORS.rim.z);
+    deskMagentaRim.target.position.set(0, 0.7, 0);
+    scene.add(deskMagentaRim, deskMagentaRim.target);
 
     // Warm practical glow from the desk lamp bulb (positioned once the desk is loaded)
     const lampLight = new THREE.PointLight(0xffb36b, 0, 3.4, 2);
@@ -231,10 +236,10 @@ import {
                         float pJitter = (pIgn - 0.5) * 0.25;
                         vec3 pRefl = vec3(0.0);
                         float pW = 0.0;
-                        for (int i = -4; i <= 4; i++) {
+                        for (int i = -3; i <= 3; i++) {
                             float fi = float(i) + pJitter;
-                            float w = exp(-fi * fi * 0.16);
-                            vec2 o = vec2(fi * 0.14 / pAspect, fi * 0.54) * pSpread;
+                            float w = exp(-fi * fi * 0.22);
+                            vec2 o = vec2(fi * 0.16 / pAspect, fi * 0.62) * pSpread;
                             pRefl += textureLod(uReflectMap, clamp(pRuv + o, vec2(0.003), vec2(0.997)), pLod).rgb * w;
                             pW += w;
                         }
@@ -311,14 +316,14 @@ import {
     };
     const CAR_BAYS = [
         {
-            name: '1962 Ferrari 250 GTO',
-            url: 'cars/1962_ferrari_250_gto.glb',
+            name: 'Lamborghini Aventador',
+            url: 'cars/lamborghini_aventador.glb',
             bayYaw: 0.48,
-            targetLength: 4.55,
-            plinthRadius: 2.65,
+            targetLength: 4.78,
+            plinthRadius: 2.70,
             camRadius: 6.4,
-            paintHints: ['mm_ext', 'ext', 'paint', 'body'],
-            fallbackHex: 0xc81c24,
+            paintHints: ['mt_body', 'aventador', 'body', 'paint'],
+            fallbackHex: 0xff6a00,
             audioSrc: 'audios/freesound_community-lambo-start-up-sound-26364.mp3',
             audioRate: 1.0
         },
@@ -335,51 +340,51 @@ import {
             audioRate: 1.0
         },
         {
+            name: '2015 McLaren P1 GTR',
+            url: 'cars/mclaren_p1_gtr.glb',
+            bayYaw: -0.48,
+            targetLength: 4.65,
+            plinthRadius: 2.65,
+            camRadius: 6.4,
+            paintHints: ['mm_ext', 'ext', 'paint', 'body'],
+            fallbackHex: 0xffb800,
+            audioSrc: 'audios/dragon-studio-car-engine-372477.mp3',
+            audioRate: 1.0
+        },
+        {
+            name: 'Ferrari Italia',
+            url: 'cars/ferrari_supercar.glb',
+            bayYaw: 0.50,
+            targetLength: 4.58,
+            plinthRadius: 2.65,
+            camRadius: 6.4,
+            paintHints: ['scocca', 'body', 'paint'],
+            fallbackHex: 0xd41920,
+            audioSrc: 'audios/dragon-studio-car-engine-roaring-376881.mp3',
+            audioRate: 1.06
+        },
+        {
+            name: '1962 Ferrari 250 GTO',
+            url: 'cars/1962_ferrari_250_gto.glb',
+            bayYaw: -0.48,
+            targetLength: 4.55,
+            plinthRadius: 2.65,
+            camRadius: 6.4,
+            paintHints: ['mm_ext', 'ext', 'paint', 'body'],
+            fallbackHex: 0xc81c24,
+            audioSrc: 'audios/freesound_community-lambo-start-up-sound-26364.mp3',
+            audioRate: 1.0
+        },
+        {
             name: 'SHC MC Concept',
             url: 'cars/shc_mc_free_promotion_car.glb',
-            bayYaw: -0.48,
+            bayYaw: 0.48,
             targetLength: 4.75,
             plinthRadius: 2.65,
             camRadius: 6.4,
             paintHints: ['grey_car_paint', 'paint', 'body'],
             fallbackHex: 0x62748a,
             audioSrc: 'audios/dragon-studio-car-engine-372477.mp3',
-            audioRate: 1.0
-        },
-        {
-            name: 'Sports Bike',
-            url: 'cars/sports_bike.glb',
-            bayYaw: 0.60,
-            targetLength: 2.55,
-            plinthRadius: 1.90,
-            camRadius: 4.3,
-            paintHints: ['carpaint_red', 'paintred', 'paintgoldsemi'],
-            fallbackHex: 0xc81c24,
-            audioSrc: 'audios/tanweraman-motorcycle-engine-rev-2-337870.mp3',
-            audioRate: 1.0
-        },
-        {
-            name: 'Royal Enfield',
-            url: 'cars/bike_-_royal_enfield.glb',
-            bayYaw: -0.52,
-            targetLength: 2.65,
-            plinthRadius: 1.90,
-            camRadius: 4.35,
-            paintHints: ['material_0'],
-            fallbackHex: 0x3b4d3e,
-            audioSrc: 'audios/royal-enfield-cruiser-thump.mp3',
-            audioRate: 1.0
-        },
-        {
-            name: 'Lightning McQueen',
-            url: 'cars/pixar_cars_series_lightning_mcqueen.glb',
-            bayYaw: 0.48,
-            targetLength: 4.65,
-            plinthRadius: 2.65,
-            camRadius: 6.4,
-            paintHints: ['body', 'paint'],
-            fallbackHex: 0xe62429,
-            audioSrc: 'audios/dragon-studio-car-honk-386166.mp3',
             audioRate: 1.0
         },
         {
@@ -599,21 +604,31 @@ import {
         wallPhotoFrames.push({ frameGroup, base, tangent: wall.t, idx });
     });
 
-    // Subtle floating atmospheric dust motes
+    // Asphalt Legends atmospheric neon embers / nitro sparks
     const dustCount = 260;
     const dustPositions = new Float32Array(dustCount * 3);
+    const dustColors = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
         dustPositions[i * 3] = (Math.random() - 0.5) * 36;
         dustPositions[i * 3 + 1] = Math.random() * 7 + 0.3;
         dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 36;
+        const r = Math.random();
+        if (r < 0.42) {
+            dustColors[i * 3] = 0.0; dustColors[i * 3 + 1] = 0.9; dustColors[i * 3 + 2] = 1.0;
+        } else if (r < 0.72) {
+            dustColors[i * 3] = 1.0; dustColors[i * 3 + 1] = 0.12; dustColors[i * 3 + 2] = 0.56;
+        } else {
+            dustColors[i * 3] = 0.85; dustColors[i * 3 + 1] = 0.93; dustColors[i * 3 + 2] = 1.0;
+        }
     }
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+    dustGeo.setAttribute('color', new THREE.BufferAttribute(dustColors, 3));
     const dustMat = new THREE.PointsMaterial({
-        color: 0xd8ecff,
-        size: 0.035,
+        vertexColors: true,
+        size: 0.042,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.48,
         depthWrite: false
     });
     const dustPoints = new THREE.Points(dustGeo, dustMat);
@@ -1284,6 +1299,9 @@ import {
     let targetScroll = 0;
     let scrollStage1 = 0;
     let smoothScroll = 0;
+    let smoothVel = 0;
+    let smoothFov = 40;
+    let smoothRoll = 0;
 
     window.addEventListener('pointermove', e => {
         pointerX = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
@@ -1406,12 +1424,23 @@ import {
             }
         }
 
-        // Weighted pointer parallax + two-stage critically damped scroll glide
-        const ptrDamp = 1 - Math.exp(-dt * 3.4);
+        // Weighted pointer parallax + two-stage critically damped scroll glide + velocity banking
+        const ptrDamp = 1 - Math.exp(-dt * 4.2);
         smoothPX += (pointerX - smoothPX) * ptrDamp;
         smoothPY += (pointerY - smoothPY) * ptrDamp;
-        scrollStage1 += (targetScroll - scrollStage1) * (1 - Math.exp(-dt * 5.8));
-        smoothScroll += (scrollStage1 - smoothScroll) * (1 - Math.exp(-dt * 4.4));
+        const prevStage1 = scrollStage1;
+        scrollStage1 += (targetScroll - scrollStage1) * (1 - Math.exp(-dt * 6.4));
+        smoothScroll += (scrollStage1 - smoothScroll) * (1 - Math.exp(-dt * 4.8));
+        const instVel = (scrollStage1 - prevStage1) / dt;
+        smoothVel += (instVel - smoothVel) * (1 - Math.exp(-dt * 5.0));
+
+        // Subtle Asphalt Legends dynamic FOV widening during fast scroll sweeps
+        const targetFov = 40 + Math.min(3.0, Math.abs(smoothVel) * 4.2);
+        smoothFov += (targetFov - smoothFov) * (1 - Math.exp(-dt * 4.5));
+        if (Math.abs(camera.fov - smoothFov) > 0.005) {
+            camera.fov = smoothFov;
+            camera.updateProjectionMatrix();
+        }
 
         // Map scroll progress across all vehicle bays (circular arc around the centred desk)
         const maxIdx = CAR_BAYS.length - 1;
@@ -1463,9 +1492,12 @@ import {
         desiredCamPos.copy(bayCamPos).lerp(heroPos, heroBlend);
         lookTarget.copy(bayCamLook).lerp(heroLook, heroBlend);
 
-        const camDamp = 1 - Math.exp(-dt * 4.8);
+        const camDamp = 1 - Math.exp(-dt * 5.2);
         camPosSmooth.lerp(desiredCamPos, camDamp);
         lookSmooth.lerp(lookTarget, camDamp);
+        const targetRoll = Math.max(-0.024, Math.min(0.024, smoothVel * 0.045 - smoothPX * 0.01));
+        smoothRoll += (targetRoll - smoothRoll) * (1 - Math.exp(-dt * 5.5));
+        camera.up.set(Math.sin(smoothRoll), Math.cos(smoothRoll), 0);
         camera.position.copy(camPosSmooth);
         camera.lookAt(lookSmooth);
 
@@ -1499,7 +1531,8 @@ import {
         bayLight.color.setRGB(1, 1, 1).lerp(curAccent, 0.07);
         deskKey.intensity = 250 * (0.65 + 0.35 * heroBlend);
         deskTop.intensity = 95 * (0.65 + 0.35 * heroBlend);
-        deskRim.intensity = 165 * (0.65 + 0.35 * heroBlend);
+        deskRim.intensity = 185 * (0.65 + 0.35 * heroBlend);
+        deskMagentaRim.intensity = 155 * (0.65 + 0.35 * heroBlend);
         shafts.material.uniforms.uOpacity.value = 0.045 * (0.25 + 0.75 * heroBlend);
 
         // Keep all bays visible, switch active LOD, and smoothly spin up / coast active turntables

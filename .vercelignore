@@ -5,3 +5,6 @@
 __pycache__/
 *.pyc
 Pointer.exe
+cars/sports_bike.glb
+cars/bike_-_royal_enfield.glb
+cars/pixar_cars_series_lightning_mcqueen.glb

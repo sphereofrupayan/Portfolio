@@ -9,12 +9,15 @@ import google.generativeai as genai
 env_path = Path(__file__).parent / ".env"
 load_dotenv(dotenv_path=env_path)
     
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-gemini_model = genai.GenerativeModel("gemini-2.5-flash")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+if GEMINI_API_KEY:
+    genai.configure(api_key=GEMINI_API_KEY)
+gemini_model = genai.GenerativeModel("gemini-2.5-flash") if GEMINI_API_KEY else None
 app = Flask(__name__, static_folder=".", static_url_path="")
 
 
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 CRICKET_API_KEY = os.getenv("CRICKET_API_KEY")
 OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY")
 
@@ -142,7 +145,9 @@ User Question:
 
 
     try:
-        
+        if client is None:
+            raise RuntimeError("GROQ_API_KEY is not configured")
+
         response = client.chat.completions.create(
             model="openai/gpt-oss-120b",
             messages=[

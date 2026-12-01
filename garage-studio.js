@@ -279,8 +279,8 @@ export function createTextures(maxAniso = 8) {
         for (let y = 0; y <= 288; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(512, y); g.stroke(); }
         const rand = mulberry32(71);
         g.lineWidth = 3;
-        ['#5ec8ff', '#ffffff', '#ff4a55'].forEach((col, k) => {
-            g.strokeStyle = col; g.globalAlpha = k === 1 ? 0.55 : 0.9;
+        ['#00e5ff', '#ffffff', '#ff007f'].forEach((col, k) => {
+            g.strokeStyle = col; g.globalAlpha = k === 1 ? 0.6 : 0.92;
             g.beginPath();
             let y = 90 + k * 55;
             for (let x = 0; x <= 512; x += 8) {
@@ -291,7 +291,7 @@ export function createTextures(maxAniso = 8) {
             g.stroke();
         });
         g.globalAlpha = 1;
-        g.fillStyle = 'rgba(94,200,255,0.9)';
+        g.fillStyle = 'rgba(0,229,255,0.92)';
         for (let i = 0; i < 8; i++) g.fillRect(24 + i * 58, 250 - rand() * 60, 34, 60);
         const t = new THREE.CanvasTexture(c);
         t.colorSpace = THREE.SRGBColorSpace;
@@ -370,30 +370,38 @@ export function createMaterials(tex) {
 
     // Emissive light materials (HDR values feed the bloom + floor reflections)
     M.ledWhite = new THREE.MeshBasicMaterial({ color: hdr(0xf1f6ff, 5.5) });
-    M.ledBlade = new THREE.MeshBasicMaterial({ color: hdr(0xe3efff, 2.6) });
+    M.ledBlade = new THREE.MeshBasicMaterial({ color: hdr(0x00e5ff, 2.8) });
     M.ledWarm = new THREE.MeshBasicMaterial({ color: hdr(0xffd9a8, 3.2) });
-    M.ledAccent = new THREE.MeshBasicMaterial({ color: hdr(0x3aa4ff, 2.2) });
+    M.ledAccent = new THREE.MeshBasicMaterial({ color: hdr(0x00e5ff, 2.6) });
+    M.neonCyan = new THREE.MeshBasicMaterial({ color: hdr(0x00e5ff, 3.6) });
+    M.neonMagenta = new THREE.MeshBasicMaterial({ color: hdr(0xff007f, 3.4) });
+    M.neonCyanDim = new THREE.MeshBasicMaterial({
+        color: hdr(0x00e5ff, 1.85), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
+    });
+    M.neonMagentaDim = new THREE.MeshBasicMaterial({
+        color: hdr(0xff007f, 1.75), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
+    });
     M.ledWhiteDim = new THREE.MeshBasicMaterial({
         color: hdr(0xcbdcf4, 1.15), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
     });
     M.ledAccentDim = new THREE.MeshBasicMaterial({
-        color: hdr(0x3aa4ff, 1.5), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
+        color: hdr(0x00e5ff, 1.6), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
     });
     M.panelGlow = new THREE.MeshBasicMaterial({ color: hdr(0xa9c4e6, 0.9) });
-    M.screen = new THREE.MeshBasicMaterial({ map: tex.screen, color: hdr(0xffffff, 1.35) });
+    M.screen = new THREE.MeshBasicMaterial({ map: tex.screen, color: hdr(0xffffff, 1.5) });
 
     return M;
 }
 
 /* -------------------------------------------------------------------------
    Studio HDR environment for image-based lighting (PMREM source scene)
-   Long overhead LED strips + soft boxes + cool side panels inside a dark room.
+   Asphalt Legends style: overhead racing LEDs + electric cyan & neon magenta side softboxes.
    ------------------------------------------------------------------------- */
 export function buildStudioEnvironmentScene() {
     const s = new THREE.Scene();
     const room = new THREE.Mesh(
         new THREE.BoxGeometry(34, 14, 34),
-        new THREE.MeshBasicMaterial({ color: 0x07090d, side: THREE.BackSide })
+        new THREE.MeshBasicMaterial({ color: 0x050814, side: THREE.BackSide })
     );
     room.position.y = 5;
     s.add(room);
@@ -401,22 +409,22 @@ export function buildStudioEnvironmentScene() {
     const mat = (hex, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), side: THREE.DoubleSide });
     // overhead LED strips (running front/back like the real ceiling)
     [-9, -3, 3, 9].forEach(x => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 26), mat(0xf4f8ff, 18));
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 26), mat(0xeaf6ff, 20));
         m.position.set(x, 11.5, 0);
         s.add(m);
     });
     // front/back soft boxes
-    const sb = new THREE.Mesh(new THREE.PlaneGeometry(14, 5), mat(0xfff1e0, 5));
+    const sb = new THREE.Mesh(new THREE.PlaneGeometry(14, 5), mat(0xfff1e0, 4.8));
     sb.position.set(0, 6, -16.5);
     s.add(sb);
     const sb2 = sb.clone();
     sb2.position.set(0, 6, 16.5);
     sb2.rotation.y = Math.PI;
-    sb2.material = mat(0xdfeaff, 3.2);
+    sb2.material = mat(0xd0eaff, 3.6);
     s.add(sb2);
-    // cool accent walls
+    // Asphalt Legends dual-neon accent walls (electric cyan left, hot magenta right)
     [-16.5, 16.5].forEach((x, i) => {
-        const p = new THREE.Mesh(new THREE.PlaneGeometry(20, 4), mat(0x6fb2ff, 3.6));
+        const p = new THREE.Mesh(new THREE.PlaneGeometry(22, 4.4), mat(i === 0 ? 0x00d9ff : 0xff1a75, i === 0 ? 5.2 : 4.8));
         p.position.set(x, 3.2, 0);
         p.rotation.y = i === 0 ? Math.PI / 2 : -Math.PI / 2;
         s.add(p);
@@ -657,16 +665,20 @@ export function buildHall(M, bays) {
         for (let x = -H + 0.5; x <= H - 0.5; x += 0.42) {
             B.box('slat', 0.17, 5.8, 0.1, x, 4.05, 0.05);
         }
-        // skirting + cool cove light + upper brushed-steel soffit & architectural light line
+        // skirting + Asphalt dual-neon cove light + upper brushed-steel soffit & architectural light line
         B.box('blackMetal', H * 2, 0.3, 0.14, 0, 0.15, 0.07);
-        B.box('ledAccent', H * 2, 0.022, 0.04, 0, 0.33, 0.12);
+        B.box(wall.nx < 0 ? 'neonCyan' : (wall.nx > 0 ? 'neonMagenta' : 'ledAccent'), H * 2, 0.026, 0.045, 0, 0.33, 0.12);
         B.box('steel', H * 2, 0.14, 0.16, 0, 6.42, 0.08);
         B.box('blackMetal', H * 2, 0.07, 0.09, 0, 7.12, 0.1);
         B.box('ledWhite', H * 2, 0.026, 0.05, 0, 7.1, 0.13);
-        // structural columns with vertical LED blades
+        // structural columns with vertical neon blades + angled racing chevrons
         for (let c = -17.5; c <= 17.5; c += 7) {
             B.box('steel', 0.46, HT, 0.32, c, HT / 2, 0.16);
-            B.box('ledBlade', 0.03, 6.2, 0.03, c, 3.9, 0.34);
+            B.box(wall.nx > 0 ? 'neonMagenta' : 'ledBlade', 0.032, 6.2, 0.032, c, 3.9, 0.34);
+            if (Math.abs(c) < 16) {
+                B.box(wall.nx < 0 ? 'neonCyan' : 'neonMagenta', 0.028, 0.95, 0.025, c + 1.4, 2.75, 0.14, 0, 0, 0.52);
+                B.box(wall.nx < 0 ? 'neonCyan' : 'neonMagenta', 0.028, 0.95, 0.025, c + 1.4, 2.0, 0.14, 0, 0, -0.52);
+            }
         }
         B.pop();
     });
@@ -679,10 +691,11 @@ export function buildHall(M, bays) {
         B.box('darkSteel', H * 2, 0.06, 0.32, 0, HT - 0.2, z);
         B.box('darkSteel', H * 2, 0.5, 0.07, 0, HT - 0.46, z);
     }
-    // long overhead white LED strips (suspended linear studio light canopy running front-to-back)
+    // long overhead LED strips (white core + Asphalt cyan/magenta outer racing rails)
     [-15, -9, -3, 3, 9, 15].forEach(x => {
         B.box('blackMetal', 0.42, 0.12, 38, x, 6.25, 0);
-        B.box('ledWhite', 0.34, 0.03, 37.8, x, 6.17, 0);
+        const railMat = x === -15 ? 'neonCyan' : (x === 15 ? 'neonMagenta' : 'ledWhite');
+        B.box(railMat, 0.34, 0.03, 37.8, x, 6.17, 0);
         for (let z = -18; z <= 18; z += 6) B.box('darkSteel', 0.025, 2.8, 0.025, x, 7.7, z);
     });
     // architectural transverse light bars across the ceiling bays
@@ -699,11 +712,12 @@ export function buildHall(M, bays) {
     }
     dl.dispose();
 
-    // halo ring above the desk (+ Porsche-style four-point accents) and the spotlight track
+    // halo ring above the desk (Asphalt dual-neon cyan/white canopy) and the spotlight track
     B.add('ledWhite', new THREE.TorusGeometry(4.5, 0.045, 10, 160), 0, 5.75, 0, Math.PI / 2, 0, 0);
+    B.add('neonCyan', new THREE.TorusGeometry(3.85, 0.024, 8, 128), 0, 5.74, 0, Math.PI / 2, 0, 0);
     B.add('darkSteel', new THREE.TorusGeometry(4.5, 0.08, 8, 96), 0, 5.82, 0, Math.PI / 2, 0, 0);
-    [0.785, 2.356, 3.927, 5.498].forEach(a => {
-        B.box('ledWhite', 0.22, 0.05, 0.22, Math.sin(a) * 4.5, 5.74, Math.cos(a) * 4.5, a);
+    [0.785, 2.356, 3.927, 5.498].forEach((a, idx) => {
+        B.box(idx % 2 === 0 ? 'neonCyan' : 'neonMagenta', 0.28, 0.05, 0.22, Math.sin(a) * 4.5, 5.74, Math.cos(a) * 4.5, a);
     });
     B.add('darkSteel', new THREE.TorusGeometry(3.4, 0.03, 8, 96), 0, 5.95, 0, Math.PI / 2, 0, 0);
     for (let k = 0; k < 4; k++) {
@@ -718,11 +732,11 @@ export function buildHall(M, bays) {
 
     // ---------------- floor inlays ----------------
     const RX = -Math.PI / 2;
-    // desk dais: outer carbon ring with sleek precision hairline rings so glossy epoxy sits right beneath the desk
+    // desk dais: outer carbon ring with Asphalt dual-neon telemetry rings so glossy epoxy sits right beneath the desk
     D.add('carbonFloor', new THREE.RingGeometry(1.75, 2.38, 128), 0, 0.003, 0, RX, 0, 0);
-    D.add('ledWhiteDim', new THREE.RingGeometry(1.742, 1.758, 128), 0, 0.004, 0, RX, 0, 0);
-    D.add('ledWhiteDim', new THREE.RingGeometry(2.38, 2.402, 160), 0, 0.004, 0, RX, 0, 0);
-    D.add('ledAccentDim', new THREE.RingGeometry(3.285, 3.302, 160), 0, 0.004, 0, RX, 0, 0);
+    D.add('neonCyanDim', new THREE.RingGeometry(1.742, 1.762, 128), 0, 0.004, 0, RX, 0, 0);
+    D.add('neonMagentaDim', new THREE.RingGeometry(2.38, 2.406, 160), 0, 0.004, 0, RX, 0, 0);
+    D.add('ledAccentDim', new THREE.RingGeometry(3.285, 3.304, 160), 0, 0.004, 0, RX, 0, 0);
     for (let i = 0; i < 72; i++) {
         const a = (i / 72) * Math.PI * 2;
         const long = i % 6 === 0;

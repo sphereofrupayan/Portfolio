@@ -1,0 +1,18 @@
+{
+  "services": {
+    "portfolio": {
+      "root": ".",
+      "entrypoint": "app.py",
+      "buildCommand": "pip install -r requirements.txt"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": {
+        "type": "service",
+        "service": "portfolio"
+      }
+    }
+  ]
+}
