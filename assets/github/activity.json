@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T10:39:04.510Z",
+  "generatedAt": "2026-12-09T10:50:45.944Z",
   "user": {
     "login": "sphereofrupayan",
     "name": "Rupayan",
@@ -7,13 +7,13 @@
     "html_url": "https://github.com/sphereofrupayan",
     "followers": 2,
     "following": 0,
-    "public_repos": 12,
+    "public_repos": 14,
     "total_stars": 0,
     "total_forks": 0
   },
   "contributions": {
     "total": {
-      "lastYear": 389
+      "lastYear": 406
     },
     "contributions": [
       {
@@ -1128,8 +1128,8 @@
       },
       {
         "date": "2026-07-17",
-        "count": 2,
-        "level": 1
+        "count": 9,
+        "level": 2
       },
       {
         "date": "2026-07-18",
@@ -1158,8 +1158,8 @@
       },
       {
         "date": "2026-07-23",
-        "count": 20,
-        "level": 3
+        "count": 26,
+        "level": 4
       },
       {
         "date": "2026-07-24",
@@ -1313,7 +1313,7 @@
       },
       {
         "date": "2026-08-23",
-        "count": 3,
+        "count": 7,
         "level": 1
       },
       {
@@ -1850,10 +1850,43 @@
         "date": "2026-12-08",
         "count": 0,
         "level": 0
+      },
+      {
+        "date": "2026-12-09",
+        "count": 0,
+        "level": 0
       }
     ]
   },
   "repos": [
+    {
+      "name": "Portfolio",
+      "description": null,
+      "html_url": "https://github.com/sphereofrupayan/Portfolio",
+      "homepage": "https://portfolio-3gvr.onrender.com/",
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "language": "TypeScript",
+      "language_color": "#3178c6",
+      "fork": false,
+      "archived": false,
+      "pushed_at": "2026-12-08T10:39:05Z",
+      "updated_at": "2026-12-08T17:03:16Z"
+    },
+    {
+      "name": "RushoBot",
+      "description": null,
+      "html_url": "https://github.com/sphereofrupayan/RushoBot",
+      "homepage": null,
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "language": "JavaScript",
+      "language_color": "#f1e05a",
+      "fork": false,
+      "archived": false,
+      "pushed_at": "2026-08-23T14:24:32Z",
+      "updated_at": "2026-12-08T17:02:52Z"
+    },
     {
       "name": "SecureSphere1",
       "description": null,
