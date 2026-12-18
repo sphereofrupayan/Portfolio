@@ -3602,3 +3602,251 @@ in the navigation bar.`;
         window.addEventListener('load', scheduleStart, { once: true });
     }
 })();
+
+
+/* ===== Global Winter Snowfall (LeetCode 4-layer canvas engine) ===== */
+(function initWinterSnowfall() {
+    const canvas = document.getElementById('winter-snow-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
+
+    const FLAKE_RGB = '238, 244, 255';
+    const DENSITY = 6;
+    const WIND_STRENGTH = 18;
+    const GOLDEN = 0.6180339887;
+
+    // Exact 4 depth layers matching LeetCode's GlobalSnowfall (size = 0.7 applied)
+    const LAYERS = [
+        { name: 'bokeh', rMin: 5.6,  rMax: 9.8,  soft: 1.0,  alpha: 0.08, speedMin: 12, speedMax: 20, sway: 10, wind: 0.3  },
+        { name: 'far',   rMin: 0.42, rMax: 0.70, soft: 0.5,  alpha: 0.45, speedMin: 20, speedMax: 30, sway: 5,  wind: 0.5  },
+        { name: 'mid',   rMin: 0.77, rMax: 1.19, soft: 0.4,  alpha: 0.62, speedMin: 36, speedMax: 50, sway: 7,  wind: 0.75 },
+        { name: 'near',  rMin: 1.47, rMax: 2.10, soft: 0.45, alpha: 0.55, speedMin: 52, speedMax: 72, sway: 9,  wind: 1.0  }
+    ];
+
+    const reducedMotionQuery = window.matchMedia
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    const isCoarse = window.matchMedia
+        ? window.matchMedia('(pointer: coarse)').matches
+        : false;
+    const lowHw = (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+                  (navigator.deviceMemory && navigator.deviceMemory <= 4);
+    const qualityShare = (isCoarse || lowHw) ? 0.6 : 1.0;
+    const dprCap = (isCoarse || lowHw) ? 1.5 : 2.0;
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let sprites = [];
+    let flakes = [];
+    let rafId = 0;
+    let lastTime = 0;
+    let elapsed = 0;
+
+    function pickLayerIndex(i) {
+        const u = ((i + 1) * GOLDEN) % 1;
+        if (u < 0.05) return 0; // 5% bokeh
+        if (u < 0.55) return 1; // 50% far
+        if (u < 0.87) return 2; // 32% mid
+        return 3;               // 13% near
+    }
+
+    function buildSprites(currentDpr) {
+        return LAYERS.map((layer) => {
+            const sr = Math.max(4, Math.ceil(layer.rMax * currentDpr * 2));
+            const size = sr * 2;
+            const off = document.createElement('canvas');
+            off.width = size;
+            off.height = size;
+            const octx = off.getContext('2d');
+            const g = octx.createRadialGradient(sr, sr, 0, sr, sr, sr);
+            const hardStop = Math.max(0, 1 - layer.soft);
+            g.addColorStop(0, `rgba(${FLAKE_RGB}, ${layer.alpha})`);
+            if (hardStop > 0 && hardStop < 1) {
+                g.addColorStop(hardStop, `rgba(${FLAKE_RGB}, ${layer.alpha})`);
+            }
+            g.addColorStop(1, `rgba(${FLAKE_RGB}, 0)`);
+            octx.fillStyle = g;
+            octx.fillRect(0, 0, size, size);
+            return off;
+        });
+    }
+
+    function makeFlake(index, spawnAtTop) {
+        const layerIdx = pickLayerIndex(index);
+        const L = LAYERS[layerIdx];
+        const r = L.rMin + Math.random() * (L.rMax - L.rMin);
+        return {
+            layer: layerIdx,
+            r,
+            x: Math.random() * width,
+            y: spawnAtTop ? (-r * 2 - Math.random() * 40) : (Math.random() * height),
+            vx: 0,
+            vy: L.speedMin + Math.random() * (L.speedMax - L.speedMin),
+            freq: 0.5 + Math.random(),
+            phase: Math.random() * Math.PI * 2
+        };
+    }
+
+    function syncSize() {
+        const nextW = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1280);
+        const nextH = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 800);
+        const nextDpr = Math.min(window.devicePixelRatio || 1, dprCap);
+        const prevW = width;
+        const prevH = height;
+
+        if (nextDpr !== dpr || !sprites.length) {
+            dpr = nextDpr;
+            sprites = buildSprites(dpr);
+        }
+
+        width = nextW;
+        height = nextH;
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        if (prevW > 0 && prevH > 0 && flakes.length) {
+            const sx = width / prevW;
+            const sy = height / prevH;
+            for (let i = 0; i < flakes.length; i++) {
+                flakes[i].x *= sx;
+                flakes[i].y *= sy;
+            }
+        }
+
+        const reduced = !!(reducedMotionQuery && reducedMotionQuery.matches);
+        const share = reduced ? 0.6 : qualityShare;
+        const targetCount = Math.min(2000, Math.max(40, Math.round(((DENSITY * width * height) / 10000) * share)));
+
+        if (flakes.length > targetCount) {
+            flakes.length = targetCount;
+        } else {
+            while (flakes.length < targetCount) {
+                flakes.push(makeFlake(flakes.length, false));
+            }
+        }
+
+        window.__SNOWFALL_STATUS__ = {
+            active: !reduced,
+            flakeCount: flakes.length,
+            width,
+            height,
+            dpr,
+            reducedMotion: reduced
+        };
+
+        if (reduced) {
+            drawFrame();
+        }
+    }
+
+    function drawFrame() {
+        ctx.clearRect(0, 0, width, height);
+        for (let i = 0; i < flakes.length; i++) {
+            const f = flakes[i];
+            const d = f.r * 2;
+            ctx.drawImage(sprites[f.layer], f.x - f.r, f.y - f.r, d, d);
+        }
+    }
+
+    function shouldRun() {
+        if (reducedMotionQuery && reducedMotionQuery.matches) return false;
+        if (document.hidden) return false;
+        if (document.documentElement.classList.contains('intro-active')) return false;
+        return true;
+    }
+
+    function tick(now) {
+        rafId = 0;
+        if (!shouldRun()) return;
+
+        const dt = lastTime ? Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000)) : (1 / 60);
+        lastTime = now;
+        elapsed += dt;
+
+        const windGust = WIND_STRENGTH * (
+            0.6 * Math.sin(0.13 * elapsed) +
+            0.4 * Math.sin(0.37 * elapsed + 1.3) +
+            0.3
+        );
+        const smooth = 1 - Math.exp(-dt / 0.4);
+
+        ctx.clearRect(0, 0, width, height);
+        for (let i = 0; i < flakes.length; i++) {
+            const f = flakes[i];
+            const L = LAYERS[f.layer];
+            const targetVx = windGust * L.wind + L.sway * Math.cos(elapsed * f.freq + f.phase);
+            f.vx += (targetVx - f.vx) * smooth;
+            f.x += f.vx * dt;
+            f.y += f.vy * dt;
+
+            const pad = f.r * 2;
+            if (f.x > width + pad) {
+                f.x = -pad;
+            } else if (f.x < -pad) {
+                f.x = width + pad;
+            }
+            if (f.y > height + pad) {
+                f.y = -pad - Math.random() * 40;
+                f.x = Math.random() * width;
+            }
+
+            ctx.drawImage(sprites[f.layer], f.x - f.r, f.y - pad * 0.5, pad, pad);
+        }
+
+        rafId = requestAnimationFrame(tick);
+    }
+
+    function startLoop() {
+        if (rafId || !shouldRun()) return;
+        lastTime = 0;
+        rafId = requestAnimationFrame(tick);
+    }
+
+    function stopLoop() {
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+        lastTime = 0;
+    }
+
+    let resizeRaf = 0;
+    window.addEventListener('resize', () => {
+        if (resizeRaf) return;
+        resizeRaf = requestAnimationFrame(() => {
+            resizeRaf = 0;
+            syncSize();
+            startLoop();
+        });
+    }, { passive: true });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            stopLoop();
+        } else {
+            startLoop();
+        }
+    });
+
+    window.addEventListener('intro-finished', () => {
+        startLoop();
+    });
+
+    if (reducedMotionQuery && typeof reducedMotionQuery.addEventListener === 'function') {
+        reducedMotionQuery.addEventListener('change', () => {
+            stopLoop();
+            syncSize();
+            startLoop();
+        });
+    }
+
+    syncSize();
+    if (!shouldRun()) {
+        drawFrame();
+    } else {
+        startLoop();
+    }
+})();
