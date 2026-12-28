@@ -404,6 +404,30 @@
         <div class="garage-3d-vignette"></div>
     </div>
 
+    <!-- Top-bar toggle to enter / exit interactive 3D Garage Mode -->
+    <div class="garage-mode-bar" id="garage-mode-bar">
+        <button type="button" id="garage-mode-toggle" class="garage-mode-btn" aria-pressed="false">
+            <span class="garage-mode-dot" aria-hidden="true"></span>
+            <span class="garage-mode-label">Enter into my garage</span>
+            <span class="garage-mode-arrow" aria-hidden="true">↗</span>
+        </button>
+    </div>
+
+    <!-- Interactive Garage Showroom HUD (shown only in Garage Mode) -->
+    <aside class="garage-hud" id="garage-hud" aria-label="3D Garage vehicle controls" hidden>
+        <div class="garage-hud-top">
+            <span class="garage-hud-count" id="garage-hud-count">01 / 07</span>
+            <strong class="garage-hud-name" id="garage-hud-name">Lamborghini Aventador</strong>
+            <span class="garage-hud-loading" id="garage-hud-loading" hidden>Loading showroom…</span>
+        </div>
+        <div class="garage-hud-controls">
+            <button type="button" class="garage-hud-nav" id="garage-prev" aria-label="Previous car">‹</button>
+            <div class="garage-hud-dots" id="garage-hud-dots" role="tablist" aria-label="Select a car"></div>
+            <button type="button" class="garage-hud-nav" id="garage-next" aria-label="Next car">›</button>
+        </div>
+        <p class="garage-hud-hint">Drag for 360° rotation · Scroll or arrows for circular car tour · Esc to exit</p>
+    </aside>
+
     <section id="portfolio-cube-section" aria-label="Portfolio section navigator">
         <div class="cube-topbar" hidden>
             <span class="cube-eyebrow">RUPAYAN CHATTARAJ · PORTFOLIO</span>
@@ -918,7 +942,7 @@
 
     <section id="certificates" class="certificates-section" aria-labelledby="certificates-title">
         <div class="certificates-heading reveal reveal-up">
-            <p class="certificates-kicker">CONTINUOUS LEARNING / 08</p>
+            <p class="certificates-kicker">CONTINUOUS LEARNING / 11</p>
             <h2 id="certificates-title">Credentials, <em>in practice.</em></h2>
             <p>Selected certifications and achievements that keep my technical foundation growing.</p>
         </div>
@@ -927,7 +951,7 @@
         <div class="certificate-booklet reveal reveal-up is-open" style="--reveal-delay:0.12s" data-certificate-booklet aria-label="Certificate book">
             <div class="certificate-booklet-topline">
                 <span>RUPAYAN CHATTERAJ</span>
-                <span class="certificate-page-count" aria-live="polite">01 / 08</span>
+                <span class="certificate-page-count" aria-live="polite">01 / 11</span>
             </div>
 
             <div class="certificate-pages">
@@ -982,6 +1006,45 @@
                         <h3>National Semi-Finalist</h3>
                         <p class="certificate-summary">Recognition as a National Semi-Finalist in Flipkart GRiD 8.0—an experience built around translating ideas into competitive, practical solutions.</p>
                         <div class="certificate-skills"><span>Key takeaways</span><ul><li>Competitive problem solving</li><li>Product thinking</li><li>Team collaboration</li></ul></div>
+                    </div>
+                </article>
+
+                <article class="certificate-page" data-certificate-page hidden>
+                    <div class="certificate-visual">
+                        <img src="Certificates/hackerrank-orchestrate-2026.jpg" alt="HackerRank Orchestrate December 2026 Certificate of Achievement" loading="lazy">
+                        <button class="certificate-zoom" type="button" aria-label="View HackerRank Orchestrate certificate in full size" data-certificate-zoom><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4.5H5.75a1.25 1.25 0 0 0-1.25 1.25v4.75M13.5 4.5h4.75a1.25 1.25 0 0 1 1.25 1.25v4.75M10.5 19.5H5.75a1.25 1.25 0 0 1-1.25-1.25V13.5M13.5 19.5h4.75a1.25 1.25 0 0 0 1.25-1.25V13.5"/><path d="m9 15 6-6M11 9h4v4"/></svg></button>
+                    </div>
+                    <div class="certificate-details">
+                        <p class="certificate-provider">HackerRank <span>·</span> Dec 2026</p>
+                        <h3>Orchestrate: AI Agent Challenge</h3>
+                        <p class="certificate-summary">Built and deployed an AI agent for the December 2026 edition of HackerRank’s Orchestrate, earning a verified final rank of #3054 out of 4,459 participants.</p>
+                        <div class="certificate-skills"><span>Key takeaways</span><ul><li>AI agents</li><li>Deployment</li><li>Applied orchestration</li></ul></div>
+                    </div>
+                </article>
+
+                <article class="certificate-page" data-certificate-page hidden>
+                    <div class="certificate-visual">
+                        <img src="Certificates/google-make-it-happen-night-2026.jpg" alt="Google Student Ambassador Program My 2027 Make It Happen Night certificate" loading="lazy">
+                        <button class="certificate-zoom" type="button" aria-label="View Google My 2027 Make It Happen Night certificate in full size" data-certificate-zoom><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4.5H5.75a1.25 1.25 0 0 0-1.25 1.25v4.75M13.5 4.5h4.75a1.25 1.25 0 0 1 1.25 1.25v4.75M10.5 19.5H5.75a1.25 1.25 0 0 1-1.25-1.25V13.5M13.5 19.5h4.75a1.25 1.25 0 0 0 1.25-1.25V13.5"/><path d="m9 15 6-6M11 9h4v4"/></svg></button>
+                    </div>
+                    <div class="certificate-details">
+                        <p class="certificate-provider">Google Student Ambassador Program <span>·</span> Dec 2026</p>
+                        <h3>My 2027: Make It Happen Night</h3>
+                        <p class="certificate-summary">Participated in the Google Student Ambassador Program 2026 product trial—exploring Gemini for 2027 goal planning, Nano Banana for vision boarding, and Lyria to generate an original track.</p>
+                        <div class="certificate-skills"><span>Key takeaways</span><ul><li>Gemini</li><li>Nano Banana</li><li>Lyria</li></ul></div>
+                    </div>
+                </article>
+
+                <article class="certificate-page" data-certificate-page hidden>
+                    <div class="certificate-visual">
+                        <img src="Certificates/campuscrew-ambassador-2026.jpg" alt="CampusCrew Certificate of Ambassadorship" loading="lazy">
+                        <button class="certificate-zoom" type="button" aria-label="View CampusCrew Certificate of Ambassadorship in full size" data-certificate-zoom><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4.5H5.75a1.25 1.25 0 0 0-1.25 1.25v4.75M13.5 4.5h4.75a1.25 1.25 0 0 1 1.25 1.25v4.75M10.5 19.5H5.75a1.25 1.25 0 0 1-1.25-1.25V13.5M13.5 19.5h4.75a1.25 1.25 0 0 0 1.25-1.25V13.5"/><path d="m9 15 6-6M11 9h4v4"/></svg></button>
+                    </div>
+                    <div class="certificate-details">
+                        <p class="certificate-provider">CampusCrew <span>·</span> Dec 2026</p>
+                        <h3>Certificate of Ambassadorship</h3>
+                        <p class="certificate-summary">Officially appointed as a CampusCrew Ambassador at Vellore Institute of Technology, Vellore (Ambassador ID: 117850), representing campus initiatives and student tech engagement.</p>
+                        <div class="certificate-skills"><span>Key takeaways</span><ul><li>Campus leadership</li><li>Community outreach</li><li>Brand ambassadorship</li></ul></div>
                     </div>
                 </article>
 
@@ -1043,7 +1106,7 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7"/></svg>
                 </button>
                 <div class="certificate-dots" role="tablist" aria-label="Select a certificate">
-                    <button class="is-active" type="button" role="tab" aria-label="Show certificate 1" aria-selected="true" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 2" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 3" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 4" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 5" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 6" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 7" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 8" aria-selected="false" data-certificate-dot></button>
+                    <button class="is-active" type="button" role="tab" aria-label="Show certificate 1" aria-selected="true" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 2" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 3" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 4" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 5" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 6" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 7" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 8" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 9" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 10" aria-selected="false" data-certificate-dot></button><button type="button" role="tab" aria-label="Show certificate 11" aria-selected="false" data-certificate-dot></button>
                 </div>
                 <button class="certificate-nav" type="button" aria-label="Show next certificate" data-certificate-next>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 5 7 7-7 7"/></svg>
@@ -1317,39 +1380,69 @@
 <section class="internship-section" id="internship">
     <div class="internship-bg-word reveal" aria-hidden="true"><span>EXPERIENCE</span></div>
 
-    <div class="internship-card reveal reveal-up">
-        <canvas class="card-aurora internship-aurora"></canvas>
-
-        <div class="internship-card-inner">
-            <div class="internship-card-header">
-                <div class="internship-header-left">
-                    <span class="internship-tag">Web Development</span>
-                    <h3 class="internship-role">Web Development Intern</h3>
-                    <span class="internship-company">Teachnook</span>
+    <div class="experience-stack">
+        <div class="internship-card internship-card--frameless reveal reveal-up">
+            <div class="internship-card-inner">
+                <div class="internship-card-header">
+                    <div class="internship-header-left">
+                        <span class="internship-tag">Campus Ambassadorship</span>
+                        <h3 class="internship-role">Ambassador</h3>
+                        <span class="internship-company">CampusCrew · Vellore Institute of Technology, Vellore</span>
+                    </div>
+                    <div class="internship-duration-badge">Dec 2026 · Present</div>
                 </div>
-                <div class="internship-duration-badge">Internship</div>
+
+                <ul class="internship-points">
+                    <li>Officially appointed as a CampusCrew Ambassador at Vellore Institute of Technology, Vellore (Ambassador ID: 117850).</li>
+                    <li>Representing CampusCrew student initiatives, outreach campaigns, and tech community engagement on campus.</li>
+                </ul>
+
+                <div class="experience-video-block">
+                    <div class="experience-video-head">
+                        <span class="experience-video-badge">● UNBOXING VIDEO</span>
+                        <span class="experience-video-date">Dec 2026 · Official Ambassador Kit</span>
+                    </div>
+                    <div class="experience-video-frame">
+                        <video class="experience-video" src="videos/campuscrew-unboxing.mp4" controls autoplay muted loop playsinline preload="metadata" aria-label="CampusCrew Ambassador Kit Unboxing video"></video>
+                    </div>
+                </div>
             </div>
+        </div>
 
-            <ul class="internship-points">
-                <li>Worked on responsive web interfaces and practical web development tasks using HTML, CSS, and JavaScript.</li>
-                <li>Developed, tested, debugged, and improved web-based application components across the full stack.</li>
-            </ul>
+        <div class="internship-card reveal reveal-up" style="--reveal-delay: 0.1s">
+            <canvas class="card-aurora internship-aurora"></canvas>
 
-            <div class="internship-stack">
-                <span class="stack-label">Tech Stack</span>
-                <div class="stack-chips">
-                    <span class="chip chip-frontend">Frontend</span>
-                    <span class="chip">HTML</span>
-                    <span class="chip">CSS</span>
-                    <span class="chip">JavaScript</span>
-                    <span class="chip">React</span>
-                    <span class="chip">Canva</span>
-                    <span class="chip chip-backend">Backend</span>
-                    <span class="chip">Flask</span>
-                    <span class="chip">Groq API</span>
-                    <span class="chip">Python</span>
-                    <span class="chip chip-database">Database</span>
-                    
+            <div class="internship-card-inner">
+                <div class="internship-card-header">
+                    <div class="internship-header-left">
+                        <span class="internship-tag">Web Development</span>
+                        <h3 class="internship-role">Web Development Intern</h3>
+                        <span class="internship-company">Teachnook</span>
+                    </div>
+                    <div class="internship-duration-badge">Internship · Oct 2024</div>
+                </div>
+
+                <ul class="internship-points">
+                    <li>Worked on responsive web interfaces and practical web development tasks using HTML, CSS, and JavaScript.</li>
+                    <li>Developed, tested, debugged, and improved web-based application components across the full stack.</li>
+                </ul>
+
+                <div class="internship-stack">
+                    <span class="stack-label">Tech Stack</span>
+                    <div class="stack-chips">
+                        <span class="chip chip-frontend">Frontend</span>
+                        <span class="chip">HTML</span>
+                        <span class="chip">CSS</span>
+                        <span class="chip">JavaScript</span>
+                        <span class="chip">React</span>
+                        <span class="chip">Canva</span>
+                        <span class="chip chip-backend">Backend</span>
+                        <span class="chip">Flask</span>
+                        <span class="chip">Groq API</span>
+                        <span class="chip">Python</span>
+                        <span class="chip chip-database">Database</span>
+                        
+                    </div>
                 </div>
             </div>
         </div>
@@ -1382,6 +1475,49 @@
                 <p>keyNcoders</p>
             </div>
         </article>
+    </div>
+</section>
+
+<section class="year-recap-section" id="year-recap" aria-labelledby="year-recap-title">
+    <div class="recap-bg-year" aria-hidden="true">2026</div>
+    <div class="recap-shell">
+        <div class="recap-copy reveal reveal-left">
+            <span class="recap-kicker">YEAR IN REVIEW · 2026</span>
+            <h2 id="year-recap-title">2026 Year <em>Recap.</em></h2>
+            <p class="recap-lead">“2026 wasn’t just another year of learning. It was a year of building, experimenting, and improving — my first step into the world of technology and AI.”</p>
+            <p class="recap-body">From developing projects like Ayron AI and SecureSphere to participating in challenges, exploring new technologies, and strengthening my problem-solving skills, every experience added something valuable to my journey.</p>
+            <ol class="recap-milestones" aria-label="2026 Highlights">
+                <li><span>01</span><div><strong>Built &amp; Shipped</strong><p>Ayron AI &amp; SecureSphere</p></div></li>
+                <li><span>02</span><div><strong>Competed &amp; Led</strong><p>Code2Create 7.0 &amp; Flipkart GRiD 8.0</p></div></li>
+                <li><span>03</span><div><strong>Google Program</strong><p>Student Ambassador Product Trial</p></div></li>
+                <li><span>04</span><div><strong>Campus Leadership</strong><p>CampusCrew Official Ambassador</p></div></li>
+            </ol>
+            <div class="recap-tags" aria-label="Topics">
+                <span>#SoftwareDevelopment</span>
+                <span>#FullStackDevelopment</span>
+                <span>#LearningByBuilding</span>
+                <span>#2026Recap</span>
+            </div>
+            <a class="recap-linkedin-btn" href="https://www.linkedin.com/feed/update/urn:li:activity:7542578257062424576/" target="_blank" rel="noopener noreferrer">
+                Watch on LinkedIn <span aria-hidden="true">↗</span>
+            </a>
+        </div>
+
+        <div class="recap-player-wrap reveal reveal-right" style="--reveal-delay: 0.12s">
+            <div class="recap-reel-stage">
+                <div class="recap-reel-glow" aria-hidden="true"></div>
+                <div class="recap-reel-viewport">
+                    <iframe
+                        class="recap-iframe"
+                        src="https://www.linkedin.com/embed/feed/update/urn:li:ugcPost:7542578193216471041?compact=1"
+                        title="Rupayan Chattaraj 2026 Year Recap Video"
+                        frameborder="0"
+                        allowfullscreen
+                        loading="lazy">
+                    </iframe>
+                </div>
+            </div>
+        </div>
     </div>
 </section>
    <section id="Testimonials">

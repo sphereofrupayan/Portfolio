@@ -13,6 +13,12 @@ import {
     // Expose diagnostics for verification
     const status = {
         ready: false,
+        allBaysLoaded: false,
+        garageMode: false,
+        activeGarageBay: 0,
+        garageBayTarget: 0,
+        orbitYaw: 0,
+        framesRendered: 0,
         cars: [],
         errors: [],
         desk: { loaded: false, size: null, position: null, minY: null },
@@ -1083,16 +1089,44 @@ import {
         });
     }
 
-    // Load Bay 0 first so the hero appears right away, then stagger remaining bays gently
-    (async function loadBaysSequentially() {
+    // Load ONLY desk + Bay 0 on initial page load so the fixed hero background is fast & zero-lag.
+    // Remaining cars load lazily once the user clicks "Enter into my garage".
+    let remainingBaysPromise = null;
+    function ensureRemainingBaysLoaded() {
+        if (remainingBaysPromise) return remainingBaysPromise;
+        const loadingEl = document.getElementById('garage-hud-loading');
+        if (loadingEl) loadingEl.hidden = false;
+        remainingBaysPromise = (async () => {
+            for (let idx = 1; idx < CAR_BAYS.length; idx++) {
+                await loadCarIntoBay(idx);
+                if (idx < CAR_BAYS.length - 1) {
+                    await new Promise(r => setTimeout(r, 16));
+                }
+            }
+            try {
+                if (renderer.compileAsync) {
+                    await renderer.compileAsync(scene, camera);
+                } else {
+                    renderer.compile(scene, camera);
+                }
+            } catch (e) {}
+            renderer.shadowMap.needsUpdate = true;
+            status.allBaysLoaded = true;
+            if (loadingEl) loadingEl.hidden = true;
+            if (!garageMode) {
+                renderStaticHeroFrame();
+            }
+        })();
+        return remainingBaysPromise;
+    }
+
+    (async function loadHeroAndDesk() {
         await waitForIntroVideoBuffered();
         await loadDeskSet();
-        for (let idx = 0; idx < CAR_BAYS.length; idx++) {
-            await loadCarIntoBay(idx);
-            if (idx < CAR_BAYS.length - 1) {
-                await new Promise(r => setTimeout(r, isIntroActive() ? 140 : 16));
-            }
+        if (!garageMode) {
+            renderStaticHeroFrame();
         }
+        await loadCarIntoBay(0);
         try {
             if (renderer.compileAsync) {
                 await renderer.compileAsync(scene, camera);
@@ -1102,6 +1136,9 @@ import {
         } catch (e) {}
         renderer.shadowMap.needsUpdate = true;
         status.ready = true;
+        if (!garageMode) {
+            renderStaticHeroFrame();
+        }
     })();
 
     // =========================================================================
@@ -1245,21 +1282,7 @@ import {
     }
 
     function scheduleBayAudioForScroll() {
-        if (!audioUnlocked || isIntroActive()) return;
-        if (scrollAudioTimer !== null) {
-            clearTimeout(scrollAudioTimer);
-        }
-        scrollAudioTimer = setTimeout(() => {
-            scrollAudioTimer = null;
-            // Stay silent while viewing the central desk hero section
-            if (targetScroll < DESK_AUDIO_EXIT_SCROLL) {
-                stopBayAudio();
-                return;
-            }
-            const tourFrac = (targetScroll - DESK_AUDIO_EXIT_SCROLL) / (1 - DESK_AUDIO_EXIT_SCROLL);
-            const nearestBay = Math.min(CAR_BAYS.length - 1, Math.max(0, Math.round(tourFrac * (CAR_BAYS.length - 1))));
-            playBayAudio(nearestBay);
-        }, 140);
+        // Portfolio scroll is intentionally decoupled from the 3D garage audio.
     }
 
     function unlockAudio() {
@@ -1273,44 +1296,264 @@ import {
     let lastTime = performance.now();
 
     function syncScrollTarget() {
-        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-        targetScroll = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+        // Kept as a no-op outside Garage Mode so scrolling portfolio content does zero WebGL work.
     }
+
+    // Garage Mode state (off by default: background is a fixed, zero-lag still frame)
+    let garageMode = false;
+    let rafId = 0;
+    let activeGarageBay = 0;
+    let garageBayTarget = 0;
+    let garageBaySmooth = 0;
+    let garageEntryBlend = 0;
+    let savedScrollY = 0;
+    let lastWheelStep = 0;
+
+    // 360-degree drag orbit state inside Garage Mode
+    let isDraggingOrbit = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let orbitYawTarget = 0;
+    let orbitYawSmooth = 0;
+    let orbitPitchTarget = 0;
+    let orbitPitchSmooth = 0;
+
+    const garageBgEl = document.getElementById('garage-3d-bg');
+    const modeToggleBtn = document.getElementById('garage-mode-toggle');
+    const garageHud = document.getElementById('garage-hud');
+    const hudCountEl = document.getElementById('garage-hud-count');
+    const hudNameEl = document.getElementById('garage-hud-name');
+    const hudDotsEl = document.getElementById('garage-hud-dots');
+    const hudPrevBtn = document.getElementById('garage-prev');
+    const hudNextBtn = document.getElementById('garage-next');
+    const hudDotButtons = [];
+
+    if (hudDotsEl) {
+        hudDotsEl.innerHTML = '';
+        CAR_BAYS.forEach((bay, idx) => {
+            const dot = document.createElement('button');
+            dot.type = 'button';
+            dot.className = 'garage-hud-dot' + (idx === 0 ? ' is-active' : '');
+            dot.setAttribute('role', 'tab');
+            dot.setAttribute('aria-label', `View ${bay.name}`);
+            dot.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+            dot.addEventListener('click', () => {
+                if (garageMode) setGarageBay(idx);
+            });
+            hudDotsEl.appendChild(dot);
+            hudDotButtons.push(dot);
+        });
+    }
+
+    function resetOrbit() {
+        orbitYawTarget = 0;
+        orbitYawSmooth = 0;
+        orbitPitchTarget = 0;
+        orbitPitchSmooth = 0;
+        isDraggingOrbit = false;
+        status.orbitYaw = 0;
+    }
+
+    function updateGarageHud() {
+        if (hudCountEl) {
+            const cur = String(activeGarageBay + 1).padStart(2, '0');
+            const tot = String(CAR_BAYS.length).padStart(2, '0');
+            hudCountEl.textContent = `${cur} / ${tot}`;
+        }
+        if (hudNameEl) {
+            hudNameEl.textContent = CAR_BAYS[activeGarageBay].name;
+        }
+        hudDotButtons.forEach((dot, idx) => {
+            const isActive = idx === activeGarageBay;
+            dot.classList.toggle('is-active', isActive);
+            dot.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+    }
+
+    // Seamless circular step: going forward from the last car wraps smoothly to car 1 (and vice versa)
+    function stepGarageBay(delta) {
+        const count = CAR_BAYS.length;
+        garageBayTarget += delta;
+        activeGarageBay = ((Math.round(garageBayTarget) % count) + count) % count;
+        status.garageBayTarget = garageBayTarget;
+        status.activeGarageBay = activeGarageBay;
+        resetOrbit();
+        updateGarageHud();
+        if (audioUnlocked && garageMode) {
+            playBayAudio(activeGarageBay);
+        }
+    }
+
+    function setGarageBay(targetIdx) {
+        const count = CAR_BAYS.length;
+        const curMod = ((Math.round(garageBayTarget) % count) + count) % count;
+        let diff = ((targetIdx - curMod) + count) % count;
+        if (diff > count / 2) diff -= count;
+        garageBayTarget += diff;
+        activeGarageBay = ((targetIdx % count) + count) % count;
+        status.garageBayTarget = garageBayTarget;
+        status.activeGarageBay = activeGarageBay;
+        resetOrbit();
+        updateGarageHud();
+        if (audioUnlocked && garageMode) {
+            playBayAudio(activeGarageBay);
+        }
+    }
+
+    function enterGarageMode() {
+        if (garageMode || isIntroActive()) return;
+        savedScrollY = window.scrollY;
+        garageMode = true;
+        status.garageMode = true;
+        garageEntryBlend = 0;
+        activeGarageBay = 0;
+        garageBayTarget = 0;
+        garageBaySmooth = 0;
+        status.activeGarageBay = 0;
+        status.garageBayTarget = 0;
+        resetOrbit();
+        smoothVel = 0;
+        smoothRoll = 0;
+        document.documentElement.classList.add('garage-mode-active');
+
+        if (modeToggleBtn) {
+            modeToggleBtn.setAttribute('aria-pressed', 'true');
+            const label = modeToggleBtn.querySelector('.garage-mode-label');
+            const arrow = modeToggleBtn.querySelector('.garage-mode-arrow');
+            if (label) label.textContent = 'Exit garage';
+            if (arrow) arrow.textContent = '✕';
+        }
+        if (garageHud) garageHud.hidden = false;
+        updateGarageHud();
+
+        unlockAudio();
+        bayAudioTracks.forEach(a => { a.preload = 'auto'; });
+        ensureRemainingBaysLoaded();
+        if (audioUnlocked) {
+            playBayAudio(0);
+        }
+
+        lastTime = performance.now();
+        if (!rafId) {
+            rafId = requestAnimationFrame(animate);
+        }
+    }
+
+    function exitGarageMode() {
+        if (!garageMode) return;
+        garageMode = false;
+        status.garageMode = false;
+        resetOrbit();
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+        stopBayAudio();
+        document.documentElement.classList.remove('garage-mode-active');
+
+        if (modeToggleBtn) {
+            modeToggleBtn.setAttribute('aria-pressed', 'false');
+            const label = modeToggleBtn.querySelector('.garage-mode-label');
+            const arrow = modeToggleBtn.querySelector('.garage-mode-arrow');
+            if (label) label.textContent = 'Enter into my garage';
+            if (arrow) arrow.textContent = '↗';
+        }
+        if (garageHud) garageHud.hidden = true;
+
+        window.scrollTo(0, savedScrollY);
+        renderStaticHeroFrame();
+    }
+
+    if (modeToggleBtn) {
+        modeToggleBtn.addEventListener('click', () => {
+            if (garageMode) exitGarageMode();
+            else enterGarageMode();
+        });
+    }
+    if (hudPrevBtn) {
+        hudPrevBtn.addEventListener('click', () => {
+            if (garageMode) stepGarageBay(-1);
+        });
+    }
+    if (hudNextBtn) {
+        hudNextBtn.addEventListener('click', () => {
+            if (garageMode) stepGarageBay(1);
+        });
+    }
+
+    // Drag to rotate the active car 360° (mouse & touch) inside Garage Mode
+    if (garageBgEl) {
+        garageBgEl.addEventListener('pointerdown', e => {
+            if (!garageMode) return;
+            isDraggingOrbit = true;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            try { garageBgEl.setPointerCapture(e.pointerId); } catch (_) {}
+        });
+        garageBgEl.addEventListener('pointermove', e => {
+            if (!garageMode || !isDraggingOrbit) return;
+            const dx = e.clientX - dragStartX;
+            const dy = e.clientY - dragStartY;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            orbitYawTarget -= (dx / Math.max(240, window.innerWidth)) * Math.PI * 2.2;
+            orbitPitchTarget = Math.max(-0.35, Math.min(0.55, orbitPitchTarget + dy / Math.max(240, window.innerHeight)));
+        });
+        const endOrbitDrag = () => { isDraggingOrbit = false; };
+        garageBgEl.addEventListener('pointerup', endOrbitDrag);
+        garageBgEl.addEventListener('pointercancel', endOrbitDrag);
+    }
+
+    window.addEventListener('wheel', e => {
+        if (!garageMode) return;
+        e.preventDefault();
+        const now = performance.now();
+        if (now - lastWheelStep < 420) return;
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (Math.abs(delta) < 12) return;
+        lastWheelStep = now;
+        stepGarageBay(delta > 0 ? 1 : -1);
+    }, { passive: false });
+
+    window.addEventListener('keydown', e => {
+        if (!garageMode) return;
+        if (e.key === 'Escape') {
+            exitGarageMode();
+        } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            stepGarageBay(1);
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            stepGarageBay(-1);
+        }
+    });
 
     ['pointerdown', 'click', 'touchstart', 'keydown', 'wheel'].forEach(evt => {
         window.addEventListener(evt, unlockAudio, { passive: true, once: true });
     });
     window.addEventListener('intro-finished', () => {
         lastTime = performance.now();
-        bayAudioTracks.forEach(a => { a.preload = 'auto'; });
-        syncScrollTarget();
-        unlockAudio();
-        scheduleBayAudioForScroll();
+        if (!garageMode) {
+            renderStaticHeroFrame();
+        }
     });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) lastTime = performance.now();
     });
 
-    // Smooth camera state (two-stage damped scroll tour + weighted pointer parallax)
+    // Smooth camera state (active only inside Interactive Garage Mode)
     let pointerX = 0;
     let pointerY = 0;
     let smoothPX = 0;
     let smoothPY = 0;
-    let targetScroll = 0;
-    let scrollStage1 = 0;
-    let smoothScroll = 0;
     let smoothVel = 0;
     let smoothFov = 40;
     let smoothRoll = 0;
 
     window.addEventListener('pointermove', e => {
+        if (!garageMode) return;
         pointerX = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
         pointerY = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
-    }, { passive: true });
-
-    window.addEventListener('scroll', () => {
-        syncScrollTarget();
-        scheduleBayAudioForScroll();
     }, { passive: true });
 
 
@@ -1323,6 +1566,9 @@ import {
             post.setSize(s.x, s.y);
         }
         buildReflectTarget();
+        if (!garageMode) {
+            renderStaticHeroFrame();
+        }
     }
 
     function applyTier(idx) {
@@ -1357,10 +1603,6 @@ import {
     const bayFocus = new THREE.Vector3();
     const desiredCamPos = new THREE.Vector3();
     const heroPos = new THREE.Vector3();
-    const camA = new THREE.Vector3();
-    const camB = new THREE.Vector3();
-    const lookA = new THREE.Vector3();
-    const lookB = new THREE.Vector3();
     const camPosSmooth = new THREE.Vector3(-3.247, 1.44, 4.746);
     const lookSmooth = new THREE.Vector3(0.182, 0.636, 0.124);
     const heroLook = new THREE.Vector3();
@@ -1368,213 +1610,20 @@ import {
     const bayCamLook = new THREE.Vector3();
     const smoothstep = t => t * t * (3 - 2 * t);
 
-    window.__CHECK_GARAGE_VISIBILITY__ = () => {
-        camera.updateMatrixWorld();
-        const rows = CAR_BAYS.map((bay, idx) => {
-            const ndc = bay.pos.clone().setY(0.8).project(camera);
-            return {
-                name: bay.name,
-                visible: Boolean(bayDecor[idx].group.visible && bayDecor[idx].carHolder.children.length > 1),
-                ndc: {
-                    x: Number(ndc.x.toFixed(2)),
-                    y: Number(ndc.y.toFixed(2)),
-                    z: Number(ndc.z.toFixed(2))
-                },
-                inFrontAndOnScreen: ndc.z > -1 && ndc.z < 1 && Math.abs(ndc.x) < 0.92 && Math.abs(ndc.y) < 0.92
-            };
-        });
-        const dn = new THREE.Vector3(0, deskState.info ? deskState.info.size.y * 0.5 : 0.6, 0).project(camera);
-        rows.push({ name: 'desk_set', visible: Boolean(deskState.group), ndc: { x: Number(dn.x.toFixed(2)), y: Number(dn.y.toFixed(2)), z: Number(dn.z.toFixed(2)) }, inFrontAndOnScreen: dn.z > -1 && dn.z < 1 && Math.abs(dn.x) < 0.92 && Math.abs(dn.y) < 0.92 });
-        return rows;
-    };
-    // Debug hook: force a camera pose for visual verification
-    window.__GARAGE_DEBUG__ = { camera, scene, renderer, post, setQuality: applyTier, get tier() { return TIERS[tierIndex].name; } };
-
-    // Frame-time governor (steps quality down only; waits until the assets finished loading)
-    let govFrames = 0;
-    let govAccum = 0;
-    let govCooldown = 0;
-
-    function animate(now) {
-        requestAnimationFrame(animate);
-        if (isIntroActive()) {
-            lastTime = now;
-            return;
-        }
-        const rawDt = (now - lastTime) * 0.001;
-        const dt = Math.min(0.05, Math.max(0.001, rawDt));
-        lastTime = now;
-        simTime += dt;
-        const elapsed = simTime;
-
-        if (governorEnabled && status.ready && tierIndex > 0) {
-            govCooldown = Math.max(0, govCooldown - rawDt);
-            if (govCooldown <= 0) {
-                govFrames++;
-                govAccum += Math.min(rawDt, 0.25);
-                if (govFrames >= 75) {
-                    const avg = govAccum / govFrames;
-                    govFrames = 0;
-                    govAccum = 0;
-                    if (avg > 0.027) {
-                        applyTier(tierIndex - 1);
-                        govCooldown = 2.0;
-                    }
-                }
-            }
-        }
-
-        // Weighted pointer parallax + two-stage critically damped scroll glide + velocity banking
-        const ptrDamp = 1 - Math.exp(-dt * 4.2);
-        smoothPX += (pointerX - smoothPX) * ptrDamp;
-        smoothPY += (pointerY - smoothPY) * ptrDamp;
-        const prevStage1 = scrollStage1;
-        scrollStage1 += (targetScroll - scrollStage1) * (1 - Math.exp(-dt * 6.4));
-        smoothScroll += (scrollStage1 - smoothScroll) * (1 - Math.exp(-dt * 4.8));
-        const instVel = (scrollStage1 - prevStage1) / dt;
-        smoothVel += (instVel - smoothVel) * (1 - Math.exp(-dt * 5.0));
-
-        // Subtle Asphalt Legends dynamic FOV widening during fast scroll sweeps
-        const targetFov = 40 + Math.min(3.0, Math.abs(smoothVel) * 4.2);
-        smoothFov += (targetFov - smoothFov) * (1 - Math.exp(-dt * 4.5));
-        if (Math.abs(camera.fov - smoothFov) > 0.005) {
-            camera.fov = smoothFov;
-            camera.updateProjectionMatrix();
-        }
-
-        // Map scroll progress across all vehicle bays (circular arc around the centred desk)
-        const maxIdx = CAR_BAYS.length - 1;
-        const tourProgress = Math.max(0, (smoothScroll - DESK_AUDIO_EXIT_SCROLL) / (1 - DESK_AUDIO_EXIT_SCROLL));
-        const fIdx = tourProgress * maxIdx;
-        const i0 = Math.min(maxIdx, Math.max(0, Math.floor(fIdx)));
-        const i1 = Math.min(maxIdx, i0 + 1);
-        const alpha = smoothstep(fIdx - i0);
-        const nearestBay = Math.max(0, Math.min(maxIdx, Math.round(fIdx)));
-
-        // Hero showroom shot (desk centred) blends smoothly into the vehicle tour on scroll
-        const heroBlend = smoothstep(Math.max(0, Math.min(1, 1 - smoothScroll / (DESK_AUDIO_EXIT_SCROLL * 1.4))));
-        const swingAngle = Math.sin(elapsed * 0.24) * 0.18 + smoothPX * 0.42;
-
-        // hero camera: front-left 3/4 view around the centred desk, low angle to showcase glossy floor & ceiling LEDs
-        const heroAz = -0.60 + Math.sin(elapsed * 0.19) * 0.14 + smoothPX * 0.28;
-        const heroR = 5.75 + Math.sin(elapsed * 0.15) * 0.16;
-        heroPos.set(
-            Math.sin(heroAz) * heroR,
-            1.44 + Math.sin(elapsed * 0.28) * 0.045 - smoothPY * 0.14,
-            Math.cos(heroAz) * heroR
+    function applyThemeForBay(bayIdx) {
+        if (bayIdx === lastAppliedThemeBay) return;
+        lastAppliedThemeBay = bayIdx;
+        const themePal = bayPalettes[bayIdx];
+        const rootStyle = document.documentElement.style;
+        rootStyle.setProperty('--garage-accent', '#' + themePal.accent.getHexString());
+        rootStyle.setProperty('--garage-bg-tint', '#' + themePal.bg.getHexString());
+        rootStyle.setProperty(
+            '--garage-accent-rgb',
+            `${Math.round(themePal.accent.r * 255)}, ${Math.round(themePal.accent.g * 255)}, ${Math.round(themePal.accent.b * 255)}`
         );
-        // Nudge look target slightly camera-right so the centred desk sits cleanly in the viewport gap on hero load
-        heroLook.set(
-            DESK_FOCUS.x + Math.cos(heroAz) * 0.22,
-            DESK_FOCUS.y + 0.04,
-            DESK_FOCUS.z - Math.sin(heroAz) * 0.22
-        );
+    }
 
-        // bay camera: glides smoothly along the circular ring inside the bays, looking outward at each vehicle
-        const b0 = CAR_BAYS[i0];
-        const b1 = CAR_BAYS[i1];
-        const ringPhi = b0.phi + (b1.phi - b0.phi) * alpha;
-        const ringCamR = (b0.camRadius || 6.4) + ((b1.camRadius || 6.4) - (b0.camRadius || 6.4)) * alpha;
-        const bayCamHeight = (ringCamR < 5.0 ? 1.65 : 2.05) + Math.sin(elapsed * 0.34) * 0.055 - smoothPY * 0.22;
-        bayFocus.set(Math.sin(ringPhi) * HALL.ringRadius, 0, Math.cos(ringPhi) * HALL.ringRadius);
-        const inwardAngle = Math.atan2(-Math.sin(ringPhi), -Math.cos(ringPhi));
-        const bayCamAngle = inwardAngle + swingAngle;
-        bayCamPos.set(
-            bayFocus.x + Math.sin(bayCamAngle) * ringCamR,
-            bayCamHeight,
-            bayFocus.z + Math.cos(bayCamAngle) * ringCamR
-        );
-        bayCamLook.set(
-            bayFocus.x + Math.sin(ringPhi) * 0.4,
-            0.82 - smoothPY * 0.14,
-            bayFocus.z + Math.cos(ringPhi) * 0.4
-        );
-        desiredCamPos.copy(bayCamPos).lerp(heroPos, heroBlend);
-        lookTarget.copy(bayCamLook).lerp(heroLook, heroBlend);
-
-        const camDamp = 1 - Math.exp(-dt * 5.2);
-        camPosSmooth.lerp(desiredCamPos, camDamp);
-        lookSmooth.lerp(lookTarget, camDamp);
-        const targetRoll = Math.max(-0.024, Math.min(0.024, smoothVel * 0.045 - smoothPX * 0.01));
-        smoothRoll += (targetRoll - smoothRoll) * (1 - Math.exp(-dt * 5.5));
-        camera.up.set(Math.sin(smoothRoll), Math.cos(smoothRoll), 0);
-        camera.position.copy(camPosSmooth);
-        camera.lookAt(lookSmooth);
-
-        // Smoothly transition showroom colors to match the active car's paint color
-        const p0 = bayPalettes[i0];
-        const p1 = bayPalettes[i1];
-        curBg.lerpColors(p0.bg, p1.bg, alpha);
-        curAccent.lerpColors(p0.accent, p1.accent, alpha);
-        curHemiSky.lerpColors(p0.hemiSky, p1.hemiSky, alpha);
-        curFloorTint.lerpColors(p0.floorTint, p1.floorTint, alpha);
-        // fade accent influence out while the hero desk shot is active
-        const accentMix = (1 - heroBlend) * 0.3 + 0.12;
-
-        scene.background.copy(curBg);
-        scene.fog.color.copy(curBg);
-        hemiLight.color.copy(curHemiSky);
-        M.floor.color.setRGB(1, 1, 1).lerp(curFloorTint, 0.06);
-        tmpColor.copy(coolBlue).lerp(curAccent, accentMix);
-        M.ledAccent.color.copy(tmpColor).multiplyScalar(2.2);
-        M.ledAccentDim.color.copy(tmpColor).multiplyScalar(1.5);
-
-        keyLight.position.set(lookSmooth.x + 6, 12, lookSmooth.z + 9);
-        keyLight.target.position.copy(lookSmooth);
-        fillLight.position.set(lookSmooth.x - 8, 5.5, lookSmooth.z + 6);
-        fillLight.target.position.copy(lookSmooth);
-
-        // bay spotlight glides to the active vehicle (dimmed while the desk is the hero)
-        bayLight.position.set(bayFocus.x, 8.2, bayFocus.z);
-        bayLight.target.position.set(bayFocus.x, 0.4, bayFocus.z);
-        bayLight.intensity = 340 * (0.35 + 0.65 * (1 - heroBlend));
-        bayLight.color.setRGB(1, 1, 1).lerp(curAccent, 0.07);
-        deskKey.intensity = 250 * (0.65 + 0.35 * heroBlend);
-        deskTop.intensity = 95 * (0.65 + 0.35 * heroBlend);
-        deskRim.intensity = 185 * (0.65 + 0.35 * heroBlend);
-        deskMagentaRim.intensity = 155 * (0.65 + 0.35 * heroBlend);
-        shafts.material.uniforms.uOpacity.value = 0.045 * (0.25 + 0.75 * heroBlend);
-
-        // Keep all bays visible, switch active LOD, and smoothly spin up / coast active turntables
-        const turnDamp = 1 - Math.exp(-dt * 2.4);
-        bayDecor.forEach((decor, idx) => {
-            decor.group.visible = true;
-            setBayLod(idx, idx === nearestBay);
-            const active = (1 - heroBlend) > 0.1 && (idx === i0 || idx === i1);
-            const targetSpeed = active ? 0.18 : 0;
-            decor.turnSpeed += (targetSpeed - decor.turnSpeed) * turnDamp;
-            if (decor.turnSpeed > 0.0005) {
-                decor.turntableYaw += decor.turnSpeed * dt;
-                decor.carHolder.rotation.y = decor.turntableYaw;
-            }
-        });
-
-        if (hall.dynamic.spinWheel) hall.dynamic.spinWheel.rotation.y += dt * 0.45;
-
-        // Wall gallery frames drift and bob smoothly (sinusoidal, so nothing ever pops)
-        frameBorderMat.color.setHex(0x3b424d).lerp(curAccent, 0.16);
-        wallPhotoFrames.forEach(({ frameGroup, base, tangent, idx }) => {
-            const drift = Math.sin(elapsed * 0.08 + idx * 1.7) * 0.9;
-            frameGroup.position.copy(base).addScaledVector(tangent, drift);
-            frameGroup.position.y = base.y + Math.sin(elapsed * 0.6 + idx * 0.85) * 0.04;
-        });
-
-        // Sync CSS ambient accent & backdrop gradient variables only when active vehicle bay changes
-        // (avoids 60 FPS root style invalidation across the entire DOM)
-        if (nearestBay !== lastAppliedThemeBay) {
-            lastAppliedThemeBay = nearestBay;
-            const themePal = bayPalettes[nearestBay];
-            const rootStyle = document.documentElement.style;
-            rootStyle.setProperty('--garage-accent', '#' + themePal.accent.getHexString());
-            rootStyle.setProperty('--garage-bg-tint', '#' + themePal.bg.getHexString());
-            rootStyle.setProperty(
-                '--garage-accent-rgb',
-                `${Math.round(themePal.accent.r * 255)}, ${Math.round(themePal.accent.g * 255)}, ${Math.round(themePal.accent.b * 255)}`
-            );
-        }
-
-        dustPoints.rotation.y = elapsed * 0.012;
-
+    function renderFrameNow(activeLodBay) {
         // ---- Planar reflection pass (mirrored camera about the floor plane y = 0)
         reflectCam.fov = camera.fov;
         reflectCam.aspect = camera.aspect;
@@ -1612,7 +1661,7 @@ import {
             d.plinth.visible = true;
             d.pool.visible = true;
             d.contactShadow.visible = true;
-            setBayLod(i, i === nearestBay);
+            setBayLod(i, i === activeLodBay);
         }
 
         if (post) {
@@ -1622,7 +1671,270 @@ import {
             renderer.setRenderTarget(null);
             renderer.render(scene, camera);
         }
+        status.framesRendered++;
     }
 
-    requestAnimationFrame(animate);
+    function renderStaticHeroFrame() {
+        if (isIntroActive()) return;
+        const heroAz = -0.60;
+        const heroR = 5.75;
+        heroPos.set(Math.sin(heroAz) * heroR, 1.44, Math.cos(heroAz) * heroR);
+        heroLook.set(
+            DESK_FOCUS.x + Math.cos(heroAz) * 0.22,
+            DESK_FOCUS.y + 0.04,
+            DESK_FOCUS.z - Math.sin(heroAz) * 0.22
+        );
+        camPosSmooth.copy(heroPos);
+        lookSmooth.copy(heroLook);
+        smoothVel = 0;
+        smoothRoll = 0;
+        smoothFov = 40;
+        camera.fov = 40;
+        camera.up.set(0, 1, 0);
+        camera.position.copy(heroPos);
+        camera.lookAt(heroLook);
+        camera.updateProjectionMatrix();
+
+        const p0 = bayPalettes[0];
+        curBg.copy(p0.bg);
+        curAccent.copy(p0.accent);
+        curHemiSky.copy(p0.hemiSky);
+        curFloorTint.copy(p0.floorTint);
+        scene.background.copy(curBg);
+        scene.fog.color.copy(curBg);
+        hemiLight.color.copy(curHemiSky);
+        M.floor.color.setRGB(1, 1, 1).lerp(curFloorTint, 0.06);
+        tmpColor.copy(coolBlue).lerp(curAccent, 0.12);
+        M.ledAccent.color.copy(tmpColor).multiplyScalar(2.2);
+        M.ledAccentDim.color.copy(tmpColor).multiplyScalar(1.5);
+
+        keyLight.position.set(lookSmooth.x + 6, 12, lookSmooth.z + 9);
+        keyLight.target.position.copy(lookSmooth);
+        fillLight.position.set(lookSmooth.x - 8, 5.5, lookSmooth.z + 6);
+        fillLight.target.position.copy(lookSmooth);
+
+        const b0 = CAR_BAYS[0];
+        bayFocus.set(Math.sin(b0.phi) * HALL.ringRadius, 0, Math.cos(b0.phi) * HALL.ringRadius);
+        bayLight.position.set(bayFocus.x, 8.2, bayFocus.z);
+        bayLight.target.position.set(bayFocus.x, 0.4, bayFocus.z);
+        bayLight.intensity = 340 * 0.35;
+        bayLight.color.setRGB(1, 1, 1).lerp(curAccent, 0.07);
+        deskKey.intensity = 250;
+        deskTop.intensity = 95;
+        deskRim.intensity = 185;
+        deskMagentaRim.intensity = 155;
+        shafts.material.uniforms.uOpacity.value = 0.045;
+
+        bayDecor.forEach((decor, idx) => {
+            decor.group.visible = true;
+            decor.turnSpeed = 0;
+            setBayLod(idx, idx === 0);
+        });
+
+        applyThemeForBay(0);
+        renderFrameNow(0);
+    }
+
+    window.__CHECK_GARAGE_VISIBILITY__ = () => {
+        camera.updateMatrixWorld();
+        const rows = CAR_BAYS.map((bay, idx) => {
+            const ndc = bay.pos.clone().setY(0.8).project(camera);
+            return {
+                name: bay.name,
+                visible: Boolean(bayDecor[idx].group.visible && bayDecor[idx].carHolder.children.length > 1),
+                ndc: {
+                    x: Number(ndc.x.toFixed(2)),
+                    y: Number(ndc.y.toFixed(2)),
+                    z: Number(ndc.z.toFixed(2))
+                },
+                inFrontAndOnScreen: ndc.z > -1 && ndc.z < 1 && Math.abs(ndc.x) < 0.92 && Math.abs(ndc.y) < 0.92
+            };
+        });
+        const dn = new THREE.Vector3(0, deskState.info ? deskState.info.size.y * 0.5 : 0.6, 0).project(camera);
+        rows.push({ name: 'desk_set', visible: Boolean(deskState.group), ndc: { x: Number(dn.x.toFixed(2)), y: Number(dn.y.toFixed(2)), z: Number(dn.z.toFixed(2)) }, inFrontAndOnScreen: dn.z > -1 && dn.z < 1 && Math.abs(dn.x) < 0.92 && Math.abs(dn.y) < 0.92 });
+        return rows;
+    };
+    // Debug hook: force a camera pose for visual verification
+    window.__GARAGE_DEBUG__ = { camera, scene, renderer, post, setQuality: applyTier, enterGarageMode, exitGarageMode, setGarageBay, stepGarageBay, get tier() { return TIERS[tierIndex].name; } };
+
+    // Frame-time governor (steps quality down only; active inside Garage Mode)
+    let govFrames = 0;
+    let govAccum = 0;
+    let govCooldown = 0;
+
+    function animate(now) {
+        if (!garageMode || isIntroActive()) {
+            rafId = 0;
+            return;
+        }
+        rafId = requestAnimationFrame(animate);
+
+        const rawDt = (now - lastTime) * 0.001;
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+        lastTime = now;
+        simTime += dt;
+        const elapsed = simTime;
+
+        if (governorEnabled && status.allBaysLoaded && tierIndex > 0) {
+            govCooldown = Math.max(0, govCooldown - rawDt);
+            if (govCooldown <= 0) {
+                govFrames++;
+                govAccum += Math.min(rawDt, 0.25);
+                if (govFrames >= 75) {
+                    const avg = govAccum / govFrames;
+                    govFrames = 0;
+                    govAccum = 0;
+                    if (avg > 0.027) {
+                        applyTier(tierIndex - 1);
+                        govCooldown = 2.0;
+                    }
+                }
+            }
+        }
+
+        // Smooth pointer parallax, 360° orbit damping & camera entry blend
+        const ptrDamp = 1 - Math.exp(-dt * 4.2);
+        smoothPX += (pointerX - smoothPX) * ptrDamp;
+        smoothPY += (pointerY - smoothPY) * ptrDamp;
+        const orbitDamp = 1 - Math.exp(-dt * 8.0);
+        orbitYawSmooth += (orbitYawTarget - orbitYawSmooth) * orbitDamp;
+        orbitPitchSmooth += (orbitPitchTarget - orbitPitchSmooth) * orbitDamp;
+        status.orbitYaw = Number(orbitYawSmooth.toFixed(3));
+        garageEntryBlend = Math.min(1, garageEntryBlend + dt * 1.45);
+        const heroBlend = 1 - smoothstep(garageEntryBlend);
+
+        // Smoothly glide continuously around the circular 7-bay ring (6 -> 7 wraps seamlessly to Bay 0)
+        const prevBaySmooth = garageBaySmooth;
+        const bayDamp = 1 - Math.exp(-dt * 4.2);
+        garageBaySmooth += (garageBayTarget - garageBaySmooth) * bayDamp;
+        const instVel = (garageBaySmooth - prevBaySmooth) / dt;
+        smoothVel += (instVel * 0.16 - smoothVel) * (1 - Math.exp(-dt * 5.0));
+
+        // Subtle Asphalt Legends dynamic FOV widening during car transitions
+        const targetFov = 40 + Math.min(3.0, Math.abs(smoothVel) * 4.2);
+        smoothFov += (targetFov - smoothFov) * (1 - Math.exp(-dt * 4.5));
+        if (Math.abs(camera.fov - smoothFov) > 0.005) {
+            camera.fov = smoothFov;
+            camera.updateProjectionMatrix();
+        }
+
+        const count = CAR_BAYS.length;
+        const floorIdx = Math.floor(garageBaySmooth);
+        const i0 = ((floorIdx % count) + count) % count;
+        const i1 = (i0 + 1) % count;
+        const alpha = smoothstep(garageBaySmooth - floorIdx);
+        const nearestBay = ((Math.round(garageBaySmooth) % count) + count) % count;
+
+        const swingAngle = Math.sin(elapsed * 0.24) * 0.14 + (isDraggingOrbit ? 0 : smoothPX * 0.22);
+
+        // hero camera pose used solely for smooth entry transition into Bay 0
+        const heroAz = -0.60 + Math.sin(elapsed * 0.19) * 0.14 + smoothPX * 0.28;
+        const heroR = 5.75 + Math.sin(elapsed * 0.15) * 0.16;
+        heroPos.set(
+            Math.sin(heroAz) * heroR,
+            1.44 + Math.sin(elapsed * 0.28) * 0.045 - smoothPY * 0.14,
+            Math.cos(heroAz) * heroR
+        );
+        heroLook.set(
+            DESK_FOCUS.x + Math.cos(heroAz) * 0.22,
+            DESK_FOCUS.y + 0.04,
+            DESK_FOCUS.z - Math.sin(heroAz) * 0.22
+        );
+
+        const b0 = CAR_BAYS[i0];
+        const b1 = CAR_BAYS[i1];
+        const ringPhi = BAY_RING_START + (garageBaySmooth * Math.PI * 2) / count;
+        const ringCamR = (b0.camRadius || 6.4) + ((b1.camRadius || 6.4) - (b0.camRadius || 6.4)) * alpha;
+        const baseCamHeight = (ringCamR < 5.0 ? 1.65 : 2.05) + Math.sin(elapsed * 0.34) * 0.055;
+        const bayCamHeight = Math.max(0.85, Math.min(3.4, baseCamHeight - smoothPY * 0.18 + orbitPitchSmooth * 1.35));
+        bayFocus.set(Math.sin(ringPhi) * HALL.ringRadius, 0, Math.cos(ringPhi) * HALL.ringRadius);
+        const inwardAngle = Math.atan2(-Math.sin(ringPhi), -Math.cos(ringPhi));
+        const bayCamAngle = inwardAngle + swingAngle;
+        bayCamPos.set(
+            bayFocus.x + Math.sin(bayCamAngle) * ringCamR,
+            bayCamHeight,
+            bayFocus.z + Math.cos(bayCamAngle) * ringCamR
+        );
+        bayCamLook.set(
+            bayFocus.x + Math.sin(ringPhi) * 0.4,
+            0.82 - smoothPY * 0.14,
+            bayFocus.z + Math.cos(ringPhi) * 0.4
+        );
+        desiredCamPos.copy(bayCamPos).lerp(heroPos, heroBlend);
+        lookTarget.copy(bayCamLook).lerp(heroLook, heroBlend);
+
+        const camDamp = 1 - Math.exp(-dt * 5.2);
+        camPosSmooth.lerp(desiredCamPos, camDamp);
+        lookSmooth.lerp(lookTarget, camDamp);
+        const targetRoll = Math.max(-0.024, Math.min(0.024, smoothVel * 0.045 - smoothPX * 0.01));
+        smoothRoll += (targetRoll - smoothRoll) * (1 - Math.exp(-dt * 5.5));
+        camera.up.set(Math.sin(smoothRoll), Math.cos(smoothRoll), 0);
+        camera.position.copy(camPosSmooth);
+        camera.lookAt(lookSmooth);
+
+        // Smoothly transition showroom colors to match the active car's paint color
+        const p0 = bayPalettes[i0];
+        const p1 = bayPalettes[i1];
+        curBg.lerpColors(p0.bg, p1.bg, alpha);
+        curAccent.lerpColors(p0.accent, p1.accent, alpha);
+        curHemiSky.lerpColors(p0.hemiSky, p1.hemiSky, alpha);
+        curFloorTint.lerpColors(p0.floorTint, p1.floorTint, alpha);
+        const accentMix = (1 - heroBlend) * 0.3 + 0.12;
+
+        scene.background.copy(curBg);
+        scene.fog.color.copy(curBg);
+        hemiLight.color.copy(curHemiSky);
+        M.floor.color.setRGB(1, 1, 1).lerp(curFloorTint, 0.06);
+        tmpColor.copy(coolBlue).lerp(curAccent, accentMix);
+        M.ledAccent.color.copy(tmpColor).multiplyScalar(2.2);
+        M.ledAccentDim.color.copy(tmpColor).multiplyScalar(1.5);
+
+        keyLight.position.set(lookSmooth.x + 6, 12, lookSmooth.z + 9);
+        keyLight.target.position.copy(lookSmooth);
+        fillLight.position.set(lookSmooth.x - 8, 5.5, lookSmooth.z + 6);
+        fillLight.target.position.copy(lookSmooth);
+
+        bayLight.position.set(bayFocus.x, 8.2, bayFocus.z);
+        bayLight.target.position.set(bayFocus.x, 0.4, bayFocus.z);
+        bayLight.intensity = 340 * (0.35 + 0.65 * (1 - heroBlend));
+        bayLight.color.setRGB(1, 1, 1).lerp(curAccent, 0.07);
+        deskKey.intensity = 250 * (0.65 + 0.35 * heroBlend);
+        deskTop.intensity = 95 * (0.65 + 0.35 * heroBlend);
+        deskRim.intensity = 185 * (0.65 + 0.35 * heroBlend);
+        deskMagentaRim.intensity = 155 * (0.65 + 0.35 * heroBlend);
+        shafts.material.uniforms.uOpacity.value = 0.045 * (0.25 + 0.75 * heroBlend);
+
+        // Smoothly spin the active car's turntable 360° inside Garage Mode (pauses during manual drag orbit)
+        const turnDamp = 1 - Math.exp(-dt * 2.4);
+        bayDecor.forEach((decor, idx) => {
+            decor.group.visible = true;
+            setBayLod(idx, idx === nearestBay);
+            const active = idx === activeGarageBay || idx === i0 || idx === i1;
+            const targetSpeed = (active && !isDraggingOrbit) ? 0.28 : 0;
+            decor.turnSpeed += (targetSpeed - decor.turnSpeed) * turnDamp;
+            if (decor.turnSpeed > 0.0005) {
+                decor.turntableYaw += decor.turnSpeed * dt;
+            }
+            decor.carHolder.rotation.y = decor.turntableYaw + (idx === activeGarageBay ? orbitYawSmooth : 0);
+        });
+
+        if (hall.dynamic.spinWheel) hall.dynamic.spinWheel.rotation.y += dt * 0.45;
+
+        frameBorderMat.color.setHex(0x3b424d).lerp(curAccent, 0.16);
+        wallPhotoFrames.forEach(({ frameGroup, base, tangent, idx }) => {
+            const drift = Math.sin(elapsed * 0.08 + idx * 1.7) * 0.9;
+            frameGroup.position.copy(base).addScaledVector(tangent, drift);
+            frameGroup.position.y = base.y + Math.sin(elapsed * 0.6 + idx * 0.85) * 0.04;
+        });
+
+        applyThemeForBay(nearestBay);
+        dustPoints.rotation.y = elapsed * 0.012;
+
+        renderFrameNow(nearestBay);
+    }
+
+    // Initial static frame if intro is already finished
+    if (!isIntroActive()) {
+        renderStaticHeroFrame();
+    }
 })();
